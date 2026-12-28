@@ -1,7 +1,12 @@
 import { Container } from 'pixi.js';
 import { StateMachine } from '../../engine/fsm/StateMachine';
 import type { InputManager } from '../../engine/input/InputManager';
-import { intersectsAABB, moveAndSlideAABB, type Rect } from '../../engine/physics/AABB';
+import {
+  intersectsAABB,
+  moveAndSlideAABB,
+  type OneWayPlatformRect,
+  type Rect,
+} from '../../engine/physics/AABB';
 import { createHitbox, type Hitbox, type Hurtbox } from '../../engine/physics/Combat';
 import { getPlayerTextures } from '../assets/playerAssets';
 import { PLAYER_CONFIG } from '../config/constants';
@@ -313,7 +318,7 @@ export class Player {
     dt: number,
     input: InputManager,
     solids: readonly Rect[],
-    oneWayPlatforms: readonly Rect[] = [],
+    oneWayPlatforms: readonly OneWayPlatformRect[] = [],
   ): void {
     this.prevBottom = this.y + this.height;
     this.moveAxis = input.getAxis('left', 'right');
@@ -463,6 +468,34 @@ export class Player {
 
     this.fsm.changeState('hurt', true);
     return true;
+  }
+
+  /**
+   * 回復アイテム（ケーキ等）を取得した際にHPを回復する。
+   * 実際に回復したHP量を返す。
+   */
+  public heal(amount: number): number {
+    if (amount <= 0 || this.hp <= 0) {
+      return 0;
+    }
+    const prevHp = this.hp;
+    this.hp = Math.min(this.maxHp, this.hp + amount);
+    return this.hp - prevHp;
+  }
+
+  /**
+   * 動く足場に乗っている際、足場のフレーム移動量 (dx, dy) に追従して座標を移動させる。
+   * 静的ソリッド壁にぶつかる場合は押し潰されないよう手前で停止する。
+   */
+  public applyPlatformCarry(dx: number, dy: number, staticSolids: readonly Rect[]): void {
+    if (dx === 0 && dy === 0) return;
+    if (this.oneWayDropTimer > 0) return;
+
+    const carried = moveAndSlideAABB(this.bounds, dx, dy, 1, staticSolids);
+    this.x = carried.x;
+    this.y = carried.y;
+    this.prevBottom = this.y + this.height;
+    this.syncContainerPosition();
   }
 
   /** 左右入力に基づく水平方向の加減速を適用する */

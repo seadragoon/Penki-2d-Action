@@ -115,6 +115,36 @@ describe('parseTilemapStage（タイルマップローダー）', () => {
     expect(stage.enemies?.map((e) => e.kind)).toEqual(['flyer', 'patrol', 'jumper']);
   });
 
+  it('ギミック・アイテム記号（^: トゲ結合, H/V: 動く足場, M: チェックポイント, K: ケーキ）を正しく抽出する', () => {
+    const stage = parseTilemapStage({
+      id: 'gimmick-markers',
+      name: 'Gimmick Markers',
+      tileSize: 40,
+      grid: [
+        '.....K......',
+        '.P.^^^.H.V.M',
+        '###########G',
+        '############',
+      ],
+    });
+
+    // 3連続の '^' は幅 120px の1つのトゲベッドに結合される
+    expect(stage.spikes).toHaveLength(1);
+    expect(stage.spikes?.[0]?.width).toBe(3 * 40);
+
+    // 横移動リフト ('H') と縦移動リフト ('V')
+    expect(stage.movingPlatforms).toHaveLength(2);
+    expect(stage.movingPlatforms?.[0]?.moveX).toBeGreaterThan(0);
+    expect(stage.movingPlatforms?.[0]?.moveY).toBe(0);
+    expect(stage.movingPlatforms?.[1]?.moveX).toBe(0);
+    expect(stage.movingPlatforms?.[1]?.moveY).toBeLessThan(0);
+
+    // チェックポイント ('M') とケーキ ('K')
+    expect(stage.checkpoints).toHaveLength(1);
+    expect(stage.items).toHaveLength(1);
+    expect(stage.items?.[0]?.kind).toBe('cake');
+  });
+
   it('未知の記号を拡張マーカー（markers）として保持し、行長不一致やスポーン欠落時は例外を投げる', () => {
     const withMarkers = parseTilemapStage({
       id: 'markers',
@@ -153,13 +183,30 @@ describe('本番ステージデータ（STAGES: stage1.json / stage2.json）の�
     expect(STAGES.length).toBeGreaterThanOrEqual(2);
 
     for (const stage of STAGES) {
-      expect(stage.width).toBeGreaterThan(1280);
+      expect(stage.width).toBeGreaterThanOrEqual(4000);
       expect(stage.height).toBeGreaterThanOrEqual(720);
 
       const solids = stage.platforms.filter((p) => !isOneWayPlatform(p));
       const oneWays = stage.platforms.filter((p) => isOneWayPlatform(p));
       expect(solids.length).toBeGreaterThan(0);
       expect(oneWays.length).toBeGreaterThan(0);
+      expect((stage.spikes ?? []).length).toBeGreaterThan(0);
+      expect((stage.movingPlatforms ?? []).length).toBeGreaterThan(0);
+      expect((stage.checkpoints ?? []).length).toBeGreaterThan(0);
+      expect((stage.items ?? []).length).toBeGreaterThan(0);
+
+      // チェックポイント旗のすぐ足元にソリッド床が存在すること
+      for (const cp of stage.checkpoints ?? []) {
+        const cpH = cp.height ?? 68;
+        const cpW = cp.width ?? 36;
+        const cpFootProbe = {
+          x: cp.x + 6,
+          y: cp.y + cpH,
+          width: cpW - 12,
+          height: 4,
+        };
+        expect(solids.some((solid) => intersectsAABB(cpFootProbe, solid))).toBe(true);
+      }
 
       // スポーン時のプレイヤーAABBがどのソリッド地形とも重なっていないこと
       const playerSpawnBox = {

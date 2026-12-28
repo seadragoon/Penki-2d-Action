@@ -1,5 +1,9 @@
 import { Container } from 'pixi.js';
-import type { Rect } from '../../engine/physics/AABB';
+import {
+  moveAndSlideAABB,
+  type OneWayPlatformRect,
+  type Rect,
+} from '../../engine/physics/AABB';
 import { createHitbox, type Hitbox, type Hurtbox } from '../../engine/physics/Combat';
 import { ENEMY_CONFIG } from '../config/constants';
 import type { IEnemyVisual } from './EnemyVisual';
@@ -236,7 +240,7 @@ export abstract class Enemy {
   public fixedUpdate(
     dt: number,
     solids: readonly Rect[],
-    oneWayPlatforms: readonly Rect[] = [],
+    oneWayPlatforms: readonly OneWayPlatformRect[] = [],
     context?: EnemyUpdateContext,
   ): void {
     if (this.isRemoved) {
@@ -272,9 +276,18 @@ export abstract class Enemy {
   protected abstract updateBehavior(
     dt: number,
     solids: readonly Rect[],
-    oneWayPlatforms: readonly Rect[],
+    oneWayPlatforms: readonly OneWayPlatformRect[],
     context?: EnemyUpdateContext,
   ): void;
+
+  /** 動く足場の上に乗っている際、足場のフレーム移動量 (dx, dy) に追従させる */
+  public applyPlatformCarry(dx: number, dy: number, staticSolids: readonly Rect[]): void {
+    if (!this.isAlive || (dx === 0 && dy === 0)) return;
+    const carried = moveAndSlideAABB(this.bounds, dx, dy, 1, staticSolids);
+    this.x = carried.x;
+    this.y = carried.y;
+    this.syncContainerPosition();
+  }
 
   /** サブクラス固有のビジュアル補助値（ジャンプ溜め進行度など） */
   protected getVisualActionParam(): number {

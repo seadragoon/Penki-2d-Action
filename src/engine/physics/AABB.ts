@@ -6,10 +6,15 @@ export interface Rect {
   height: number;
 }
 
+export interface OneWayPlatformRect extends Rect {
+  /** 動く足場の場合の前フレーム上面Y座標（上昇中の床とのすれ違い抜け防止用） */
+  prevY?: number;
+}
+
 /** moveAndSlideAABB の追加衝突オプション */
 export interface MoveAndSlideOptions {
   /** 下・横からは通過でき、上から落下した時のみ上面に着地できるすり抜け床リスト */
-  oneWayPlatforms?: readonly Rect[];
+  oneWayPlatforms?: readonly OneWayPlatformRect[];
   /** true の間はすり抜け床との着地判定を無効化する（下り操作中など） */
   ignoreOneWay?: boolean;
 }
@@ -119,9 +124,10 @@ export function moveAndSlideAABB(
       const overlapsX = boxY.x < plat.x + plat.width && boxY.x + boxY.width > plat.x;
       if (!overlapsX) continue;
 
-      // 移動前の足元が床の上面以前（上側）にあり、移動後の足元が上面を越えた場合のみ着地
+      // 移動前の足元が床の上面以前（上昇中の動く床では前フレーム上面以前）にあり、移動後の足元が上面を越えた場合のみ着地
       const nextBottom = boxY.y + boxY.height;
-      if (prevBottom <= plat.y + ONE_WAY_SURFACE_EPSILON && nextBottom > plat.y) {
+      const effectivePrevTop = Math.max(plat.y, plat.prevY ?? plat.y);
+      if (prevBottom <= effectivePrevTop + ONE_WAY_SURFACE_EPSILON && nextBottom > plat.y) {
         boxY.y = plat.y - body.height;
         nextVy = 0;
         if (!groundedOnSolid) {

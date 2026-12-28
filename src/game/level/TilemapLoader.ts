@@ -1,6 +1,12 @@
-import { ENEMY_CONFIG, PLAYER_CONFIG } from '../config/constants';
+import { ENEMY_CONFIG, GIMMICK_CONFIG, PLAYER_CONFIG } from '../config/constants';
 import type { EnemyKind } from '../entities/Enemy';
 import type { EnemySpawnData } from '../entities/EnemyTypes';
+import type {
+  CheckpointSpawnData,
+  MovingPlatformSpawnData,
+  SpikeSpawnData,
+} from '../entities/Gimmicks';
+import type { StageItemKind, StageItemSpawnData } from '../entities/StageItem';
 import type {
   PlatformData,
   PlatformKind,
@@ -37,6 +43,11 @@ const THEME_DEFAULT_SKY_COLOR: Record<StageThemeId, number> = {
  * - `W` : 往復パトロール型の敵 (`patrol`)
  * - `J` : ジャンプ型の敵 (`jumper`)
  * - `F` : サイン波飛行型の敵 (`flyer`)
+ * - `^` : トゲ（ダメージ床 `spike`、横隣接タイルは自動結合）
+ * - `H` : 横移動リフト (`movingPlatform` 水平往復)
+ * - `V` : 縦移動リフト (`movingPlatform` 上下往復)
+ * - `M` : チェックポイント旗 (`checkpoint`)
+ * - `K` : 回復アイテム・ケーキ (`cake`)
  *
  * デフォルト数値タイルID（Tiled Map Editor 等の数値レイヤー互換）:
  * - `0` : 空白
@@ -72,8 +83,12 @@ export interface TilemapStageJson {
   /** マーカーを使わず座標を直接上書きしたい場合のオプション */
   spawnOverride?: { x: number; y: number };
   goalOverride?: { x: number; y: number; width?: number; height?: number };
-  /** 座標や個別パラメータを直接指定して追加する敵スポーン定義 */
+  /** 座標や個別パラメータを直接指定して追加する敵・ギミック・アイテム定義 */
   enemies?: readonly EnemySpawnData[];
+  spikes?: readonly SpikeSpawnData[];
+  movingPlatforms?: readonly MovingPlatformSpawnData[];
+  checkpoints?: readonly CheckpointSpawnData[];
+  items?: readonly StageItemSpawnData[];
 }
 
 export type TileCellSemantics =
@@ -82,6 +97,10 @@ export type TileCellSemantics =
   | { type: 'spawn' }
   | { type: 'goal' }
   | { type: 'enemy'; kind: EnemyKind }
+  | { type: 'spike' }
+  | { type: 'movingPlatform'; axis: 'horizontal' | 'vertical' }
+  | { type: 'checkpoint' }
+  | { type: 'item'; kind: StageItemKind }
   | { type: 'marker'; symbol: string };
 
 const DEFAULT_CHAR_LEGEND: Record<string, TileCellSemantics> = {
@@ -96,6 +115,11 @@ const DEFAULT_CHAR_LEGEND: Record<string, TileCellSemantics> = {
   W: { type: 'enemy', kind: 'patrol' },
   J: { type: 'enemy', kind: 'jumper' },
   F: { type: 'enemy', kind: 'flyer' },
+  '^': { type: 'spike' },
+  H: { type: 'movingPlatform', axis: 'horizontal' },
+  V: { type: 'movingPlatform', axis: 'vertical' },
+  M: { type: 'checkpoint' },
+  K: { type: 'item', kind: 'cake' },
 };
 
 const DEFAULT_NUMBER_LEGEND: Record<number, TileCellSemantics> = {
@@ -144,8 +168,11 @@ export function parseTilemapStage(raw: TilemapStageJson): StageData {
 
   const markers: StageMarker[] = [];
   const enemies: EnemySpawnData[] = [];
+  const movingPlatforms: MovingPlatformSpawnData[] = [];
+  const checkpoints: CheckpointSpawnData[] = [];
+  const items: StageItemSpawnData[] = [];
 
-  // 1. スポーン・ゴール・敵・拡張マーカーの抽出
+  // 1. スポーン・ゴール・敵・ギミック・アイテム・拡張マーカーの抽出
   for (let r = 0; r < rows; r++) {
     const rowCells = matrix[r]!;
     for (let c = 0; c < cols; c++) {
@@ -164,6 +191,25 @@ export function parseTilemapStage(raw: TilemapStageJson): StageData {
         };
       } else if (cell.type === 'enemy') {
         enemies.push(createEnemySpawnFromCell(cell.kind, c, r, tileSize));
+      } else if (cell.type === 'movingPlatform') {
+        movingPlatforms.push(createMovingPlatformFromCell(cell.axis, c, r, tileSize));
+      } else if (cell.type === 'checkpoint') {
+        const cpW = GIMMICK_CONFIG.checkpoint.width;
+        const cpH = GIMMICK_CONFIG.checkpoint.height;
+        checkpoints.push({
+          x: Math.round(c * tileSize + (tileSize - cpW) * 0.5),
+          y: (r + 1) * tileSize - cpH,
+          width: cpW,
+          height: cpH,
+        });
+      } else if (cell.type === 'item') {
+        const itemW = GIMMICK_CONFIG.cake.width;
+        const itemH = GIMMICK_CONFIG.cake.height;
+        items.push({
+          kind: cell.kind,
+          x: Math.round(c * tileSize + (tileSize - itemW) * 0.5),
+          y: Math.round(r * tileSize + (tileSize - itemH) * 0.5),
+        });
       } else if (cell.type === 'marker') {
         markers.push({
           symbol: cell.symbol,
@@ -176,10 +222,22 @@ export function parseTilemapStage(raw: TilemapStageJson): StageData {
     }
   }
 
-  if (raw.enemies && raw.enemies.length > 0) {
-    for (const extraEnemy of raw.enemies) {
-      enemies.push({ ...extraEnemy });
-    }
+  const spikes = mergeSpikeTiles(matrix, rows, cols, tileSize);
+
+  if (raw.enemies) {
+    for (const e of raw.enemies) enemies.push({ ...e });
+  }
+  if (raw.spikes) {
+    for (const s of raw.spikes) spikes.push({ ...s });
+  }
+  if (raw.movingPlatforms) {
+    for (const mp of raw.movingPlatforms) movingPlatforms.push({ ...mp });
+  }
+  if (raw.checkpoints) {
+    for (const cp of raw.checkpoints) checkpoints.push({ ...cp });
+  }
+  if (raw.items) {
+    for (const it of raw.items) items.push({ ...it });
   }
 
   if (!spawnPos) {
@@ -204,7 +262,65 @@ export function parseTilemapStage(raw: TilemapStageJson): StageData {
     goal: goalRect,
     platforms,
     enemies,
+    spikes,
+    movingPlatforms,
+    checkpoints,
+    items,
     markers,
+  };
+}
+
+/** 横方向に連続するトゲ記号 ('^') を1つのトゲベッドに結合する */
+function mergeSpikeTiles(
+  matrix: readonly (readonly TileCellSemantics[])[],
+  rows: number,
+  cols: number,
+  tileSize: number,
+): SpikeSpawnData[] {
+  const spikes: SpikeSpawnData[] = [];
+  const spikeH = Math.min(tileSize, GIMMICK_CONFIG.spike.visualHeight);
+
+  for (let r = 0; r < rows; r++) {
+    let c = 0;
+    while (c < cols) {
+      if (matrix[r]![c]!.type !== 'spike') {
+        c++;
+        continue;
+      }
+      let runWidth = 1;
+      while (c + runWidth < cols && matrix[r]![c + runWidth]!.type === 'spike') {
+        runWidth++;
+      }
+      spikes.push({
+        x: c * tileSize,
+        y: (r + 1) * tileSize - spikeH,
+        width: runWidth * tileSize,
+        height: spikeH,
+      });
+      c += runWidth;
+    }
+  }
+
+  return spikes;
+}
+
+/** タイル座標 (col, row) から横移動または縦移動リフト配置を生成する */
+function createMovingPlatformFromCell(
+  axis: 'horizontal' | 'vertical',
+  col: number,
+  row: number,
+  tileSize: number,
+): MovingPlatformSpawnData {
+  const cfg = GIMMICK_CONFIG.movingPlatform;
+  return {
+    x: col * tileSize,
+    y: row * tileSize,
+    width: cfg.defaultWidth,
+    height: cfg.defaultHeight,
+    moveX: axis === 'horizontal' ? cfg.defaultHorizontalMoveX : 0,
+    moveY: axis === 'vertical' ? cfg.defaultVerticalMoveY : 0,
+    period: cfg.defaultPeriod,
+    oneWay: true,
   };
 }
 

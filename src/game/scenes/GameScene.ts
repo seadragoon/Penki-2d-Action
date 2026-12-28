@@ -2,7 +2,11 @@ import { Container, Graphics, Text, TextStyle } from 'pixi.js';
 import { Camera2D } from '../../engine/camera/Camera2D';
 import type { Game } from '../../engine/core/Game';
 import { Scene } from '../../engine/core/Scene';
-import { intersectsAABB, type Rect } from '../../engine/physics/AABB';
+import {
+  intersectsAABB,
+  type OneWayPlatformRect,
+  type Rect,
+} from '../../engine/physics/AABB';
 import {
   resolveCombatHits,
   type Hitbox,
@@ -11,7 +15,9 @@ import {
 import { PLAYER_CONFIG } from '../config/constants';
 import type { Enemy } from '../entities/Enemy';
 import { createEnemy } from '../entities/EnemyTypes';
+import { Checkpoint, MovingPlatform, SpikeHazard } from '../entities/Gimmicks';
 import { Player } from '../entities/Player';
+import { CakeItem } from '../entities/StageItem';
 import { isOneWayPlatform, type StageData } from '../level/StageTypes';
 import { STAGES } from '../level/stages';
 import { StageView } from '../level/StageView';
@@ -40,18 +46,31 @@ export class GameScene extends Scene {
   private readonly camera: Camera2D;
 
   private readonly worldContainer = new Container();
+  private readonly gimmickLayer = new Container();
+  private readonly itemLayer = new Container();
   private readonly enemyLayer = new Container();
   private readonly debugOverlay = new Graphics();
   private readonly uiContainer = new Container();
 
   private stageIndex: number;
   private currentStage!: StageData;
-  private solidPlatforms: Rect[] = [];
-  private oneWayPlatforms: Rect[] = [];
+  private staticSolidPlatforms: Rect[] = [];
+  private staticOneWayPlatforms: OneWayPlatformRect[] = [];
+  private activeSolidPlatforms: Rect[] = [];
+  private activeOneWayPlatforms: OneWayPlatformRect[] = [];
   private stageView: StageView | null = null;
   private readonly player = new Player();
+
+  private spikes: SpikeHazard[] = [];
+  private movingPlatforms: MovingPlatform[] = [];
+  private checkpoints: Checkpoint[] = [];
+  private items: CakeItem[] = [];
   private enemies: Enemy[] = [];
   private readonly enemyById = new Map<string, Enemy>();
+
+  /** 現在のミス復帰地点（初期スポーン地点、または通過済みチェックポイント地点） */
+  private activeRespawnPos: { x: number; y: number } = { x: 0, y: 0 };
+  private hasReachedCheckpoint = false;
 
   /** ステージ上の敵・ギミックが提供する Hitbox / Hurtbox */
   private stageHitboxes: Hitbox[] = [];
@@ -178,13 +197,24 @@ export class GameScene extends Scene {
     this.stageElapsedSec += dt;
     this.updateTimerDisplay();
 
-    // プレイヤー物理・ステート・攻撃更新
-    this.player.fixedUpdate(dt, input, this.solidPlatforms, this.oneWayPlatforms);
+    // 1. 動く足場の移動と、上に乗っているプレイヤー／敵のライド追従
+    this.updateMovingPlatformsAndCarry(dt);
 
-    // 敵キャラクター群の移動・AI更新
+    // 2. プレイヤー物理・ステート・攻撃更新
+    this.player.fixedUpdate(
+      dt,
+      input,
+      this.activeSolidPlatforms,
+      this.activeOneWayPlatforms,
+    );
+
+    // 3. 敵キャラクター群の移動・AI更新
     this.updateEnemies(dt);
 
-    // Hitbox / Hurtbox の戦闘衝突解決
+    // 4. チェックポイント点灯判定と回復アイテム（ケーキ）取得判定
+    this.updateCheckpointsAndItems(dt);
+
+    // 5. 踏みつけ＆ Hitbox / Hurtbox（攻撃・敵接触・トゲ）の戦闘衝突解決
     this.resolveStageCombat();
 
     this.updateHpDisplay();
@@ -216,6 +246,83 @@ export class GameScene extends Scene {
     this.camera.applyTo(this.worldContainer);
   }
 
+  /** 動く足場を更新し、乗っているエンティティを追従移動させた上で有効コライダー配列を再構築する */
+  private updateMovingPlatformsAndCarry(dt: number): void {
+    if (this.movingPlatforms.length > 0) {
+      let playerCarried = false;
+
+      for (const mp of this.movingPlatforms) {
+        mp.fixedUpdate(dt);
+
+        if (
+          !playerCarried &&
+          mp.isEntityRiding(this.player.bounds, this.player.grounded)
+        ) {
+          this.player.applyPlatformCarry(
+            mp.deltaX,
+            mp.deltaY,
+            this.staticSolidPlatforms,
+          );
+          playerCarried = true;
+        }
+
+        for (const enemy of this.enemies) {
+          if (enemy.isAlive && mp.isEntityRiding(enemy.bounds, enemy.grounded)) {
+            enemy.applyPlatformCarry(mp.deltaX, mp.deltaY, this.staticSolidPlatforms);
+          }
+        }
+      }
+    }
+
+    this.rebuildActivePlatformLists();
+  }
+
+  private rebuildActivePlatformLists(): void {
+    if (this.movingPlatforms.length === 0) {
+      this.activeSolidPlatforms = this.staticSolidPlatforms;
+      this.activeOneWayPlatforms = this.staticOneWayPlatforms;
+      return;
+    }
+
+    this.activeSolidPlatforms = [...this.staticSolidPlatforms];
+    this.activeOneWayPlatforms = [...this.staticOneWayPlatforms];
+
+    for (const mp of this.movingPlatforms) {
+      if (mp.oneWay) {
+        this.activeOneWayPlatforms.push(mp.collider);
+      } else {
+        this.activeSolidPlatforms.push(mp.collider);
+      }
+    }
+  }
+
+  /** チェックポイント通過更新とケーキ取得によるHP回復を行う */
+  private updateCheckpointsAndItems(dt: number): void {
+    const playerBox = this.player.bounds;
+
+    for (const cp of this.checkpoints) {
+      cp.fixedUpdate(dt);
+      if (!cp.isActivated && this.player.hp > 0 && intersectsAABB(playerBox, cp.bounds)) {
+        cp.activate();
+        const nextPos = cp.getRespawnPosition(this.player.width, this.player.height);
+        // より右（進行方向奥）または未到達のチェックポイントに更新
+        if (!this.hasReachedCheckpoint || nextPos.x >= this.activeRespawnPos.x) {
+          this.activeRespawnPos = nextPos;
+          this.hasReachedCheckpoint = true;
+        }
+      }
+    }
+
+    for (const item of this.items) {
+      item.fixedUpdate(dt);
+      if (item.isActive && this.player.hp > 0 && intersectsAABB(playerBox, item.bounds)) {
+        if (item.collect()) {
+          this.player.heal(item.healAmount);
+        }
+      }
+    }
+  }
+
   /** 敵キャラクター全員の更新と戦闘判定リストの同期を行う */
   private updateEnemies(dt: number): void {
     const context = {
@@ -224,20 +331,29 @@ export class GameScene extends Scene {
     };
 
     for (const enemy of this.enemies) {
-      enemy.fixedUpdate(dt, this.solidPlatforms, this.oneWayPlatforms, context);
+      enemy.fixedUpdate(
+        dt,
+        this.activeSolidPlatforms,
+        this.activeOneWayPlatforms,
+        context,
+      );
       // 穴へ落下した敵は撃破扱いにする
       if (enemy.isAlive && enemy.y > this.currentStage.height + 120) {
         enemy.takeDamage(enemy.hp, 1);
       }
     }
 
-    this.syncEnemyCombatBoxes();
+    this.syncStageCombatBoxes();
   }
 
-  /** 生存中の敵からアクティブな Hitbox / Hurtbox を収集する */
-  private syncEnemyCombatBoxes(): void {
+  /** トゲギミックおよび生存中の敵からアクティブな Hitbox / Hurtbox を収集する */
+  private syncStageCombatBoxes(): void {
     this.stageHitboxes = [];
     this.stageHurtboxes = [];
+
+    for (const spike of this.spikes) {
+      this.stageHitboxes.push(spike.hitbox);
+    }
 
     for (const enemy of this.enemies) {
       if (!enemy.isAlive) continue;
@@ -278,7 +394,7 @@ export class GameScene extends Scene {
     }
 
     if (enemyDamaged) {
-      this.syncEnemyCombatBoxes();
+      this.syncStageCombatBoxes();
     }
   }
 
@@ -317,7 +433,7 @@ export class GameScene extends Scene {
     }
 
     this.player.bounceFromStomp(highestEnemyTop);
-    this.syncEnemyCombatBoxes();
+    this.syncStageCombatBoxes();
   }
 
   /** 指定インデックスのステージを構築・リセットする */
@@ -339,38 +455,47 @@ export class GameScene extends Scene {
       this.stageRetries = 0;
     }
 
-    this.solidPlatforms = [];
-    this.oneWayPlatforms = [];
+    this.staticSolidPlatforms = [];
+    this.staticOneWayPlatforms = [];
     for (const plat of this.currentStage.platforms) {
       if (isOneWayPlatform(plat)) {
-        this.oneWayPlatforms.push(plat);
+        this.staticOneWayPlatforms.push(plat);
       } else {
-        this.solidPlatforms.push(plat);
+        this.staticSolidPlatforms.push(plat);
       }
     }
 
-    this.clearEnemies();
+    this.activeRespawnPos = { ...this.currentStage.spawn };
+    this.hasReachedCheckpoint = false;
+    this.clearStageEntities();
 
     // 既存ステージ描画の破棄
     if (this.stageView) {
       this.worldContainer.removeChild(this.stageView.container);
       this.stageView.container.destroy({ children: true });
     }
-    if (this.enemyLayer.parent === this.worldContainer) {
-      this.worldContainer.removeChild(this.enemyLayer);
-    }
-    if (this.player.container.parent === this.worldContainer) {
-      this.worldContainer.removeChild(this.player.container);
-    }
-    if (this.debugOverlay.parent === this.worldContainer) {
-      this.worldContainer.removeChild(this.debugOverlay);
+    for (const layer of [
+      this.gimmickLayer,
+      this.itemLayer,
+      this.enemyLayer,
+      this.player.container,
+      this.debugOverlay,
+    ]) {
+      if (layer.parent === this.worldContainer) {
+        this.worldContainer.removeChild(layer);
+      }
     }
 
-    // 新ステージ描画と敵・プレイヤー・デバッグレイヤー配置
+    // 新ステージ描画とギミック・アイテム・敵・プレイヤー・デバッグレイヤー配置
     this.stageView = new StageView(this.currentStage);
+    this.spawnStageGimmicksAndItems();
     this.spawnStageEnemies();
+    this.rebuildActivePlatformLists();
+
     this.worldContainer.addChild(
       this.stageView.container,
+      this.gimmickLayer,
+      this.itemLayer,
       this.enemyLayer,
       this.player.container,
       this.debugOverlay,
@@ -383,15 +508,66 @@ export class GameScene extends Scene {
     this.updateTimerDisplay();
   }
 
-  private clearEnemies(): void {
+  private clearStageEntities(): void {
+    for (const spike of this.spikes) {
+      this.gimmickLayer.removeChild(spike.container);
+      spike.container.destroy({ children: true });
+    }
+    for (const mp of this.movingPlatforms) {
+      this.gimmickLayer.removeChild(mp.container);
+      mp.container.destroy({ children: true });
+    }
+    for (const cp of this.checkpoints) {
+      this.gimmickLayer.removeChild(cp.container);
+      cp.container.destroy({ children: true });
+    }
+    for (const item of this.items) {
+      this.itemLayer.removeChild(item.container);
+      item.container.destroy({ children: true });
+    }
     for (const enemy of this.enemies) {
       this.enemyLayer.removeChild(enemy.container);
       enemy.container.destroy({ children: true });
     }
+
+    this.spikes = [];
+    this.movingPlatforms = [];
+    this.checkpoints = [];
+    this.items = [];
     this.enemies = [];
     this.enemyById.clear();
     this.stageHitboxes = [];
     this.stageHurtboxes = [];
+  }
+
+  private spawnStageGimmicksAndItems(): void {
+    const spikeSpawns = this.currentStage.spikes ?? [];
+    for (let i = 0; i < spikeSpawns.length; i++) {
+      const spike = new SpikeHazard(`${this.currentStage.id}-spike-${i + 1}`, spikeSpawns[i]!);
+      this.spikes.push(spike);
+      this.gimmickLayer.addChild(spike.container);
+    }
+
+    const mpSpawns = this.currentStage.movingPlatforms ?? [];
+    for (let i = 0; i < mpSpawns.length; i++) {
+      const mp = new MovingPlatform(mpSpawns[i]!);
+      this.movingPlatforms.push(mp);
+      this.gimmickLayer.addChild(mp.container);
+    }
+
+    const cpSpawns = this.currentStage.checkpoints ?? [];
+    for (let i = 0; i < cpSpawns.length; i++) {
+      const cp = new Checkpoint(`${this.currentStage.id}-cp-${i + 1}`, cpSpawns[i]!);
+      this.checkpoints.push(cp);
+      this.gimmickLayer.addChild(cp.container);
+    }
+
+    const itemSpawns = this.currentStage.items ?? [];
+    for (let i = 0; i < itemSpawns.length; i++) {
+      const cake = new CakeItem(`${this.currentStage.id}-cake-${i + 1}`, itemSpawns[i]!);
+      this.items.push(cake);
+      this.itemLayer.addChild(cake.container);
+    }
   }
 
   private spawnStageEnemies(): void {
@@ -404,15 +580,22 @@ export class GameScene extends Scene {
       this.enemyById.set(id, enemy);
       this.enemyLayer.addChild(enemy.container);
     }
-    this.syncEnemyCombatBoxes();
+    this.syncStageCombatBoxes();
   }
 
   private respawnPlayer(): void {
-    this.player.spawnAt(this.currentStage.spawn.x, this.currentStage.spawn.y, true);
+    this.player.spawnAt(this.activeRespawnPos.x, this.activeRespawnPos.y, true);
+    for (const mp of this.movingPlatforms) {
+      mp.reset();
+    }
+    for (const item of this.items) {
+      item.reset();
+    }
     for (const enemy of this.enemies) {
       enemy.reset();
     }
-    this.syncEnemyCombatBoxes();
+    this.rebuildActivePlatformLists();
+    this.syncStageCombatBoxes();
     this.updateHpDisplay();
     this.updateStateBadge();
     if (this.showDebugColliders) {
@@ -431,11 +614,10 @@ export class GameScene extends Scene {
     this.phaseTimer = 0.8;
     this.updateTimerDisplay();
 
-    this.showNoticeBanner(
-      'あれれ… 落下ミス！',
-      'スタート地点からリトライします',
-      0xfb7185,
-    );
+    const respawnLabel = this.hasReachedCheckpoint
+      ? 'チェックポイントからリトライします'
+      : 'スタート地点からリトライします';
+    this.showNoticeBanner('あれれ… 落下ミス！', respawnLabel, 0xfb7185);
   }
 
   /** ダメージでHPが0になった際のミス通知開始 */
@@ -445,11 +627,10 @@ export class GameScene extends Scene {
     this.phaseTimer = 0.9;
     this.updateTimerDisplay();
 
-    this.showNoticeBanner(
-      'あいたた… やられちゃった！',
-      'HPを回復してスタート地点からリトライします',
-      0xf472b6,
-    );
+    const respawnLabel = this.hasReachedCheckpoint
+      ? 'HPを回復してチェックポイントからリトライします'
+      : 'HPを回復してスタート地点からリトライします';
+    this.showNoticeBanner('あいたた… やられちゃった！', respawnLabel, 0xf472b6);
   }
 
   private finishMissAndRespawn(): void {
@@ -601,7 +782,30 @@ export class GameScene extends Scene {
         .stroke({ color: 0x0ea5e9, width: 2 });
     }
 
-    // 5. アクティブな攻撃判定 Hitbox 群（ピンク・マゼンタ）
+    // 5. 動く足場・チェックポイント・ケーキアイテムの判定枠（F2デバッグ表示）
+    for (const mp of this.movingPlatforms) {
+      const c = mp.collider;
+      this.debugOverlay
+        .rect(c.x, c.y, c.width, c.height)
+        .stroke({ color: 0x38bdf8, width: 2, alpha: 0.85 });
+    }
+    for (const cp of this.checkpoints) {
+      this.debugOverlay
+        .rect(cp.bounds.x, cp.bounds.y, cp.bounds.width, cp.bounds.height)
+        .stroke({
+          color: cp.isActivated ? 0x34d399 : 0x94a3b8,
+          width: 1.5,
+          alpha: 0.85,
+        });
+    }
+    for (const item of this.items) {
+      if (!item.isActive) continue;
+      this.debugOverlay
+        .rect(item.bounds.x, item.bounds.y, item.bounds.width, item.bounds.height)
+        .stroke({ color: 0xfacc15, width: 1.8, alpha: 0.9 });
+    }
+
+    // 6. アクティブな攻撃判定・トゲ Hitbox 群（ピンク・マゼンタ）
     const activeAttacks = [...this.player.getActiveHitboxes(), ...this.stageHitboxes];
     for (const atk of activeAttacks) {
       this.debugOverlay

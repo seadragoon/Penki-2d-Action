@@ -160,3 +160,48 @@ export const ENEMY_CONFIG = {
     waveAngularSpeed: 3.4,
   },
 } as const;
+
+/** ステージギミック（トゲ・動く足場・チェックポイント）およびアイテム（ケーキ）の調整パラメータ */
+export const GIMMICK_CONFIG = {
+  /** トゲ（ダメージ床） */
+  spike: {
+    /** 1タイルあたりの視覚高さ (px) */
+    visualHeight: 24,
+    /** 接触時に与えるダメージ量 */
+    damage: 1,
+    /** 見た目より少し内側に縮めて理不尽な角当たりを防ぐマージン (px) */
+    hitboxInsetX: 5,
+    hitboxTopInset: 6,
+  },
+
+  /** 動く足場（移動リフト） */
+  movingPlatform: {
+    defaultWidth: 120,
+    defaultHeight: 18,
+    /** 横移動リフト記号 ('H') のデフォルト移動量 (px) */
+    defaultHorizontalMoveX: 160,
+    /** 縦移動リフト記号 ('V') のデフォルト移動量 (px, 上向き負) */
+    defaultVerticalMoveY: -140,
+    /** 1往復にかかる標準周期 (秒) */
+    defaultPeriod: 3.6,
+  },
+
+  /** チェックポイント旗 */
+  checkpoint: {
+    width: 36,
+    height: 68,
+  },
+
+  /** 回復アイテム：ケーキ */
+  cake: {
+    width: 30,
+    height: 30,
+    /** 取得時のHP回復量 */
+    healAmount: 1,
+    /** ふわふわ上下浮遊の振幅 (px) と角速度 (rad/s) */
+    bobAmplitude: 4.5,
+    bobAngularSpeed: 3.2,
+    /** 取得時のポップ消滅演出時間 (秒) */
+    collectDuration: 0.28,
+  },
+} as const;

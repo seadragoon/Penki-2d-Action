@@ -1,5 +1,11 @@
 import type { Rect } from '../../engine/physics/AABB';
 import type { EnemySpawnData } from '../entities/EnemyTypes';
+import type {
+  CheckpointSpawnData,
+  MovingPlatformSpawnData,
+  SpikeSpawnData,
+} from '../entities/Gimmicks';
+import type { StageItemSpawnData } from '../entities/StageItem';
 
 /** 地形ブロックの見た目種別 */
 export type PlatformKind = 'ground' | 'ice' | 'stone' | 'bridge';
@@ -44,5 +50,9 @@ export interface StageData {
   goal: Rect;
   platforms: PlatformData[];
   enemies?: EnemySpawnData[];
+  spikes?: SpikeSpawnData[];
+  movingPlatforms?: MovingPlatformSpawnData[];
+  checkpoints?: CheckpointSpawnData[];
+  items?: StageItemSpawnData[];
   markers?: StageMarker[];
 }
