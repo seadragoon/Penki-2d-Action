@@ -1,0 +1,170 @@
+import { describe, expect, it } from 'vitest';
+import { intersectsAABB } from '../../../engine/physics/AABB';
+import { PLAYER_CONFIG } from '../../config/constants';
+import { isOneWayPlatform } from '../StageTypes';
+import { STAGES } from '../stages';
+import { parseTilemapStage } from '../TilemapLoader';
+
+describe('parseTilemapStage（タイルマップローダー）', () => {
+  it('文字グリッドからスポーン・ゴール・矩形結合されたソリッド床とすり抜け床を生成する', () => {
+    const stage = parseTilemapStage({
+      id: 'test-grid',
+      name: 'Test Grid Stage',
+      tileSize: 40,
+      theme: 'pastel-sky',
+      grid: [
+        '..........',
+        '...---....',
+        '..-----...',
+        '.P.....G..',
+        '##########',
+        '##########',
+      ],
+    });
+
+    expect(stage.width).toBe(10 * 40);
+    expect(stage.height).toBe(6 * 40);
+    expect(stage.theme).toBe('pastel-sky');
+
+    // P (col=1, row=3) の足元が row=4 (y=160) の地面上面にぴったり揃う
+    expect(stage.spawn.y + PLAYER_CONFIG.hitboxHeight).toBe(4 * 40);
+    // G (col=7, row=3) の台座下端が row=4 (y=160) の地面上面にぴったり揃う
+    expect(stage.goal.y + stage.goal.height).toBe(4 * 40);
+
+    // 10x2 の '#' 地面は1つの大きな ground 矩形に結合される
+    const solids = stage.platforms.filter((p) => !isOneWayPlatform(p));
+    expect(solids).toHaveLength(1);
+    expect(solids[0]).toMatchObject({
+      x: 0,
+      y: 160,
+      width: 400,
+      height: 80,
+      kind: 'ground',
+      oneWay: false,
+    });
+
+    // 2段の '-' すり抜け床は横方向には結合され、縦方向には別々の足場として維持される
+    const bridges = stage.platforms.filter((p) => isOneWayPlatform(p));
+    expect(bridges).toHaveLength(2);
+    expect(bridges[0]).toMatchObject({
+      x: 3 * 40,
+      y: 1 * 40,
+      width: 3 * 40,
+      kind: 'bridge',
+      oneWay: true,
+    });
+    expect(bridges[1]).toMatchObject({
+      x: 2 * 40,
+      y: 2 * 40,
+      width: 5 * 40,
+      kind: 'bridge',
+      oneWay: true,
+    });
+  });
+
+  it('数値2次元配列（tiles）および Tiled風1次元レイヤー（tiledLayer）からも読み込める', () => {
+    const from2D = parseTilemapStage({
+      id: 'num-2d',
+      name: 'Numeric 2D',
+      tileSize: 32,
+      tiles: [
+        [3, 0, 0, 0, 3],
+        [3, 8, 4, 9, 3],
+        [3, 1, 1, 1, 3],
+      ],
+    });
+
+    expect(from2D.width).toBe(5 * 32);
+    expect(from2D.height).toBe(3 * 32);
+    expect(from2D.platforms.some((p) => p.kind === 'stone')).toBe(true);
+    expect(from2D.platforms.some((p) => p.kind === 'ground')).toBe(true);
+    expect(from2D.platforms.some((p) => isOneWayPlatform(p))).toBe(true);
+
+    const fromTiled = parseTilemapStage({
+      id: 'tiled-1d',
+      name: 'Tiled 1D',
+      tileSize: 32,
+      tiledLayer: {
+        cols: 4,
+        rows: 3,
+        data: [
+          0, 0, 0, 0,
+          8, 2, 2, 9,
+          1, 1, 1, 1,
+        ],
+      },
+    });
+
+    expect(fromTiled.width).toBe(4 * 32);
+    expect(fromTiled.platforms.some((p) => p.kind === 'ice' && p.width === 64)).toBe(true);
+  });
+
+  it('未知の記号を拡張マーカー（markers）として保持し、行長不一致やスポーン欠落時は例外を投げる', () => {
+    const withMarkers = parseTilemapStage({
+      id: 'markers',
+      name: 'Markers',
+      tileSize: 40,
+      grid: [
+        '.P..E..C.G',
+        '##########',
+      ],
+    });
+    expect(withMarkers.markers).toEqual([
+      { symbol: 'E', col: 4, row: 0, x: 160, y: 0 },
+      { symbol: 'C', col: 7, row: 0, x: 280, y: 0 },
+    ]);
+
+    expect(() =>
+      parseTilemapStage({
+        id: 'bad-row',
+        name: 'Bad Row',
+        grid: ['....', '..'],
+      }),
+    ).toThrow(/length/);
+
+    expect(() =>
+      parseTilemapStage({
+        id: 'no-spawn',
+        name: 'No Spawn',
+        grid: ['...G', '####'],
+      }),
+    ).toThrow(/spawn/);
+  });
+});
+
+describe('本番ステージデータ（STAGES: stage1.json / stage2.json）の整合性検証', () => {
+  it('全ステージのスポーン地点がソリッド地形にめり込んでおらず、ゴール直下に足場が存在する', () => {
+    expect(STAGES.length).toBeGreaterThanOrEqual(2);
+
+    for (const stage of STAGES) {
+      expect(stage.width).toBeGreaterThan(1280);
+      expect(stage.height).toBeGreaterThanOrEqual(720);
+
+      const solids = stage.platforms.filter((p) => !isOneWayPlatform(p));
+      const oneWays = stage.platforms.filter((p) => isOneWayPlatform(p));
+      expect(solids.length).toBeGreaterThan(0);
+      expect(oneWays.length).toBeGreaterThan(0);
+
+      // スポーン時のプレイヤーAABBがどのソリッド地形とも重なっていないこと
+      const playerSpawnBox = {
+        x: stage.spawn.x,
+        y: stage.spawn.y,
+        width: PLAYER_CONFIG.hitboxWidth,
+        height: PLAYER_CONFIG.hitboxHeight,
+      };
+      for (const solid of solids) {
+        expect(intersectsAABB(playerSpawnBox, solid)).toBe(false);
+      }
+
+      // ゴールのすぐ足元（+2px下）にソリッド床が存在し、空中に浮いていないこと
+      const goalFootProbe = {
+        x: stage.goal.x + 8,
+        y: stage.goal.y + stage.goal.height,
+        width: stage.goal.width - 16,
+        height: 4,
+      };
+      const hasFloorUnderGoal = solids.some((solid) => intersectsAABB(goalFootProbe, solid));
+      expect(hasFloorUnderGoal).toBe(true);
+    }
+  });
+});

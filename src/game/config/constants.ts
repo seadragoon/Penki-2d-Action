@@ -20,6 +20,8 @@ export const PLAYER_CONFIG = {
   hitboxHeight: 64,
   /** スプライトのゲーム内表示高さ (px) */
   visualHeight: 76,
+  /** スプライト下端の余白・丸みに合わせて足元を地面になじませるYオフセット (px, 下向きが正) */
+  visualFootOffsetY: 5,
 
   /** 左右移動の最高速度 (px/s) */
   moveSpeed: 310,

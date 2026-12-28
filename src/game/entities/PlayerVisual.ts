@@ -59,8 +59,9 @@ export class PenguinSpriteVisual implements ICharacterVisual {
   constructor(textures: PlayerTextures, targetHeight = PLAYER_CONFIG.visualHeight) {
     this.textures = textures;
 
-    // 足元の接地影（ステージへの馴染みとジャンプ高度の視認性を高める）
-    this.shadow.ellipse(0, -2, 18, 5).fill({ color: 0x0f172a, alpha: 0.28 });
+    // 足元の接地影（地面の上面に自然に乗る高さへ配置）
+    this.shadow.ellipse(0, 0, 18, 4.5).fill({ color: 0x0f172a, alpha: 0.24 });
+    this.shadow.position.y = PLAYER_CONFIG.visualFootOffsetY - 1.5;
 
     this.sprite = new Sprite(textures.wingDown);
     // 足元中央を原点 (0, 0) に設定
@@ -153,7 +154,7 @@ export class PenguinSpriteVisual implements ICharacterVisual {
     this.sprite.texture = useWingUp ? this.textures.wingUp : this.textures.wingDown;
 
     // 向き反転は view ではなく sprite/bodyMotion 側で行い、傾き方向も向きに合わせる
-    this.bodyMotion.position.y = hopY;
+    this.bodyMotion.position.y = PLAYER_CONFIG.visualFootOffsetY + hopY;
     this.bodyMotion.rotation = tilt * state.facing;
     this.bodyMotion.scale.set(
       state.facing * this.deformX * breathX,
