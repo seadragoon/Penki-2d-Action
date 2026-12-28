@@ -1,6 +1,17 @@
-import { moveAndSlideAABB, type Rect } from '../../engine/physics/AABB';
+import {
+  moveAndSlideAABB,
+  type OneWayPlatformRect,
+  type Rect,
+} from '../../engine/physics/AABB';
 import { ENEMY_CONFIG } from '../config/constants';
-import { approachValue, Enemy, hasFloorAhead, type EnemyKind } from './Enemy';
+import {
+  approachValue,
+  Enemy,
+  hasFloorAhead,
+  hasHazardAhead,
+  type EnemyKind,
+  type EnemyUpdateContext,
+} from './Enemy';
 import {
   FlyerEnemyVisual,
   JumperEnemyVisual,
@@ -72,7 +83,8 @@ export class PatrolEnemy extends Enemy {
   protected updateBehavior(
     dt: number,
     solids: readonly Rect[],
-    oneWayPlatforms: readonly Rect[],
+    oneWayPlatforms: readonly OneWayPlatformRect[],
+    context?: EnemyUpdateContext,
   ): void {
     if (this.isHurtStunned) {
       this.vx = approachValue(this.vx, 0, 750 * dt);
@@ -86,16 +98,36 @@ export class PatrolEnemy extends Enemy {
         }
       }
 
-      // 2. 接地中の崖端センサーによる折り返し
+      // 2. 接地中の崖端センサー＆前方のトゲ（危険床）回避による折り返し
+      const stepLookahead = Math.max(6, this.moveSpeed * dt + 4);
       if (
-        this.grounded &&
-        this.detectLedge &&
-        !hasFloorAhead(this.bounds, this.facing, solids, oneWayPlatforms)
+        this.isPathBlockedAhead(
+          this.facing,
+          solids,
+          oneWayPlatforms,
+          context?.hazardRects,
+          stepLookahead,
+        )
       ) {
-        this.facing = this.facing === 1 ? -1 : 1;
+        const opposite: 1 | -1 = this.facing === 1 ? -1 : 1;
+        if (
+          !this.isPathBlockedAhead(
+            opposite,
+            solids,
+            oneWayPlatforms,
+            context?.hazardRects,
+            stepLookahead,
+          )
+        ) {
+          this.facing = opposite;
+          this.vx = this.facing * this.moveSpeed;
+        } else {
+          // 両側とも崖やトゲで挟まれている場合はその場で停止する
+          this.vx = 0;
+        }
+      } else {
+        this.vx = this.facing * this.moveSpeed;
       }
-
-      this.vx = this.facing * this.moveSpeed;
     }
 
     // 3. 重力と地形衝突解決
@@ -120,6 +152,26 @@ export class PatrolEnemy extends Enemy {
     } else if (result.hitWallLeft) {
       this.facing = 1;
     }
+  }
+
+  private isPathBlockedAhead(
+    dir: 1 | -1,
+    solids: readonly Rect[],
+    oneWayPlatforms: readonly OneWayPlatformRect[],
+    hazardRects: readonly Rect[] | undefined,
+    lookaheadX: number,
+  ): boolean {
+    if (hasHazardAhead(this.bounds, dir, hazardRects, lookaheadX)) {
+      return true;
+    }
+    if (
+      this.grounded &&
+      this.detectLedge &&
+      !hasFloorAhead(this.bounds, dir, solids, oneWayPlatforms)
+    ) {
+      return true;
+    }
+    return false;
   }
 }
 
@@ -182,7 +234,8 @@ export class JumperEnemy extends Enemy {
   protected updateBehavior(
     dt: number,
     solids: readonly Rect[],
-    oneWayPlatforms: readonly Rect[],
+    oneWayPlatforms: readonly OneWayPlatformRect[],
+    context?: EnemyUpdateContext,
   ): void {
     if (this.grounded) {
       if (this.isHurtStunned) {
@@ -194,7 +247,7 @@ export class JumperEnemy extends Enemy {
         if (this.waitTimer >= this.jumpInterval) {
           this.waitTimer = 0;
 
-          // 往復範囲または崖端に達していたら反対方向へ跳ぶ
+          // 往復範囲に達していたら反対方向へ向ける
           if (this.patrolRange !== undefined && this.patrolRange > 0) {
             if (this.facing === 1 && this.x >= this.spawnX + this.patrolRange) {
               this.facing = -1;
@@ -203,16 +256,41 @@ export class JumperEnemy extends Enemy {
             }
           }
 
-          if (
-            this.horizontalJumpSpeed > 0 &&
-            this.detectLedge &&
-            !hasFloorAhead(this.bounds, this.facing, solids, oneWayPlatforms, 18, 12)
-          ) {
-            this.facing = this.facing === 1 ? -1 : 1;
+          let horizontalSpeed = this.horizontalJumpSpeed;
+          if (horizontalSpeed > 0) {
+            // 1回のジャンプ着地距離内にトゲや崖があれば反対側へ折り返す
+            const estAirTime = (Math.abs(this.jumpVelocity) * 2) / ENEMY_CONFIG.gravity;
+            const jumpReachX = Math.max(24, estAirTime * horizontalSpeed + 10);
+
+            if (
+              !this.canSafelyJumpToward(
+                this.facing,
+                solids,
+                oneWayPlatforms,
+                context?.hazardRects,
+                jumpReachX,
+              )
+            ) {
+              const opposite: 1 | -1 = this.facing === 1 ? -1 : 1;
+              if (
+                this.canSafelyJumpToward(
+                  opposite,
+                  solids,
+                  oneWayPlatforms,
+                  context?.hazardRects,
+                  jumpReachX,
+                )
+              ) {
+                this.facing = opposite;
+              } else {
+                // 両側とも危険な場合はその場で真上にジャンプする
+                horizontalSpeed = 0;
+              }
+            }
           }
 
           this.vy = this.jumpVelocity;
-          this.vx = this.facing * this.horizontalJumpSpeed;
+          this.vx = this.facing * horizontalSpeed;
           this.grounded = false;
         }
       }
@@ -238,6 +316,25 @@ export class JumperEnemy extends Enemy {
     } else if (result.hitWallLeft) {
       this.facing = 1;
     }
+  }
+
+  private canSafelyJumpToward(
+    dir: 1 | -1,
+    solids: readonly Rect[],
+    oneWayPlatforms: readonly OneWayPlatformRect[],
+    hazardRects: readonly Rect[] | undefined,
+    jumpReachX: number,
+  ): boolean {
+    if (hasHazardAhead(this.bounds, dir, hazardRects, jumpReachX)) {
+      return false;
+    }
+    if (
+      this.detectLedge &&
+      !hasFloorAhead(this.bounds, dir, solids, oneWayPlatforms, 18, 12)
+    ) {
+      return false;
+    }
+    return true;
   }
 }
 

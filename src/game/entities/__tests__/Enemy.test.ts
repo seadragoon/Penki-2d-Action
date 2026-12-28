@@ -1,6 +1,6 @@
 import { Container } from 'pixi.js';
 import { describe, expect, it } from 'vitest';
-import type { Rect } from '../../../engine/physics/AABB';
+import { intersectsAABB, type Rect } from '../../../engine/physics/AABB';
 import { createHitbox, resolveCombatHits } from '../../../engine/physics/Combat';
 import { ENEMY_CONFIG } from '../../config/constants';
 import { createEnemy, FlyerEnemy, JumperEnemy, PatrolEnemy } from '../EnemyTypes';
@@ -198,5 +198,48 @@ describe('敵キャラクター基盤（PatrolEnemy / JumperEnemy / FlyerEnemy /
     enemy.takeDamage(1, 1, true);
     expect(enemy.hp).toBe(1);
     expect(enemy.vy).toBeGreaterThanOrEqual(0);
+  });
+
+  it('地上型エネミー（PatrolEnemy / JumperEnemy）はトゲ（hazardRects）の上に踏み込まず手前で折り返す', () => {
+    const floor: Rect = { x: 0, y: 400, width: 800, height: 60 };
+    // x: 180 ~ 260 の床上に置かれたトゲ領域
+    const spikeBed: Rect = { x: 180, y: 376, width: 80, height: 24 };
+
+    // 1. PatrolEnemy: トゲの右側 (x=310) から左 (-1) に向かって歩かせてもトゲに入らず右へ折り返す
+    const patrol = new PatrolEnemy('patrol-spike', {
+      x: 310,
+      y: 400 - ENEMY_CONFIG.patrol.height,
+      initialFacing: -1,
+      speed: 120,
+      visual: new StubEnemyVisual(),
+    });
+
+    let sawTurnRight = false;
+    for (let i = 0; i < 60; i++) {
+      patrol.fixedUpdate(DT, [floor], [], { hazardRects: [spikeBed] });
+      expect(intersectsAABB(patrol.bounds, spikeBed)).toBe(false);
+      if (patrol.facing === 1) {
+        sawTurnRight = true;
+      }
+    }
+    expect(sawTurnRight).toBe(true);
+
+    // 2. JumperEnemy: 前方のジャンプ着地圏内にトゲがある場合、反対側（右）へ向きを変えてジャンプする
+    const jumper = new JumperEnemy('jumper-spike', {
+      x: 280,
+      y: 400 - ENEMY_CONFIG.jumper.height,
+      initialFacing: -1,
+      jumpInterval: 0.3,
+      jumpVelocity: -520,
+      speed: 115,
+      visual: new StubEnemyVisual(),
+    });
+
+    for (let i = 0; i < 30; i++) {
+      jumper.fixedUpdate(DT, [floor], [], { hazardRects: [spikeBed] });
+      expect(intersectsAABB(jumper.bounds, spikeBed)).toBe(false);
+    }
+    expect(jumper.facing).toBe(1);
+    expect(jumper.x).toBeGreaterThan(280);
   });
 });

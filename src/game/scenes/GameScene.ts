@@ -62,6 +62,7 @@ export class GameScene extends Scene {
   private readonly player = new Player();
 
   private spikes: SpikeHazard[] = [];
+  private spikeHazardRects: Rect[] = [];
   private movingPlatforms: MovingPlatform[] = [];
   private checkpoints: Checkpoint[] = [];
   private items: CakeItem[] = [];
@@ -328,6 +329,7 @@ export class GameScene extends Scene {
     const context = {
       playerCenterX: this.player.centerX,
       playerCenterY: this.player.centerY,
+      hazardRects: this.spikeHazardRects,
     };
 
     for (const enemy of this.enemies) {
@@ -531,6 +533,7 @@ export class GameScene extends Scene {
     }
 
     this.spikes = [];
+    this.spikeHazardRects = [];
     this.movingPlatforms = [];
     this.checkpoints = [];
     this.items = [];
@@ -545,6 +548,7 @@ export class GameScene extends Scene {
     for (let i = 0; i < spikeSpawns.length; i++) {
       const spike = new SpikeHazard(`${this.currentStage.id}-spike-${i + 1}`, spikeSpawns[i]!);
       this.spikes.push(spike);
+      this.spikeHazardRects.push(spike.bounds);
       this.gimmickLayer.addChild(spike.container);
     }
 

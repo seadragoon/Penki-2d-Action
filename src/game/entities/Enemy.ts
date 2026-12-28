@@ -11,10 +11,12 @@ import type { IEnemyVisual } from './EnemyVisual';
 /** 敵キャラクターの行動タイプ識別子 */
 export type EnemyKind = 'patrol' | 'jumper' | 'flyer';
 
-/** 敵更新時に必要に応じて参照できるコンテキスト（プレイヤー座標など将来の追跡AI拡張用） */
+/** 敵更新時に必要に応じて参照できるコンテキスト（プレイヤー座標・トゲ等の危険地帯矩形） */
 export interface EnemyUpdateContext {
   readonly playerCenterX?: number;
   readonly playerCenterY?: number;
+  /** 地上型の敵が踏み込まず手前で折り返す危険地帯（トゲ床など）の矩形リスト */
+  readonly hazardRects?: readonly Rect[];
 }
 
 /** Enemy 基底クラスの初期化パラメータ */
@@ -378,6 +380,36 @@ export function hasFloorAhead(
       footY <= plat.y + 2 &&
       footY + probeDepth >= plat.y
     ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * 進行方向の足元前方にトゲ（ダメージ床）などの危険領域があるか判定するヘルパー。
+ * 地上型の敵がトゲの上を歩いたり飛び込んだりせず手前で折り返すために使用する。
+ */
+export function hasHazardAhead(
+  bounds: Rect,
+  facing: 1 | -1,
+  hazardRects: readonly Rect[] | undefined,
+  lookaheadX = 6,
+): boolean {
+  if (!hazardRects || hazardRects.length === 0 || lookaheadX <= 0) {
+    return false;
+  }
+
+  const probeLeft = facing === 1 ? bounds.x + bounds.width : bounds.x - lookaheadX;
+  const probeRight = probeLeft + lookaheadX;
+  const probeTop = bounds.y - 4;
+  const probeBottom = bounds.y + bounds.height + 6;
+
+  for (const hz of hazardRects) {
+    const overlapsX = probeLeft < hz.x + hz.width && probeRight > hz.x;
+    const overlapsY = probeTop < hz.y + hz.height && probeBottom > hz.y;
+    if (overlapsX && overlapsY) {
       return true;
     }
   }
