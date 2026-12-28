@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <title>Penguin Side-Scrolling Action</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+        -webkit-tap-highlight-color: transparent;
+        -webkit-touch-callout: none;
+        -webkit-user-select: none;
+        user-select: none;
+      }
+
+      html,
+      body {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        width: 100dvw;
+        height: 100dvh;
+        background-color: #0b1120;
+        overflow: hidden;
+        touch-action: none;
+        overscroll-behavior: none;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      }
+
+      #app {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+      }
+
+      canvas {
+        display: block;
+        box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+        touch-action: none;
+      }
+
+      /* ===== スマホ用タッチコントローラー（DOMオーバーレイ） ===== */
+      .touch-controls {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        z-index: 20;
+        display: none;
+      }
+
+      .touch-controls.is-visible {
+        display: block;
+      }
+
+      /* 左側：丸型ジョイスティック */
+      .joystick-zone {
+        position: absolute;
+        left: max(20px, calc(env(safe-area-inset-left, 0px) + 14px));
+        bottom: max(18px, calc(env(safe-area-inset-bottom, 0px) + 12px));
+        width: 148px;
+        height: 148px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        pointer-events: auto;
+        touch-action: none;
+      }
+
+      .joystick-base {
+        position: relative;
+        width: 124px;
+        height: 124px;
+        border-radius: 50%;
+        background: radial-gradient(
+          circle,
+          rgba(15, 23, 42, 0.35) 0%,
+          rgba(15, 23, 42, 0.62) 100%
+        );
+        border: 2px solid rgba(226, 232, 240, 0.32);
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        transition: border-color 0.12s ease;
+      }
+
+      /* 左右ガイド目印 */
+      .joystick-base::before,
+      .joystick-base::after {
+        content: '';
+        position: absolute;
+        top: 50%;
+        width: 8px;
+        height: 8px;
+        border-top: 2px solid rgba(226, 232, 240, 0.32);
+        border-left: 2px solid rgba(226, 232, 240, 0.32);
+      }
+
+      .joystick-base::before {
+        left: 14px;
+        transform: translateY(-50%) rotate(-45deg);
+      }
+
+      .joystick-base::after {
+        right: 14px;
+        transform: translateY(-50%) rotate(135deg);
+      }
+
+      .joystick-zone.is-active .joystick-base {
+        border-color: rgba(125, 211, 252, 0.72);
+      }
+
+      .joystick-knob {
+        width: 54px;
+        height: 54px;
+        border-radius: 50%;
+        background: radial-gradient(
+          circle at 35% 35%,
+          rgba(248, 250, 252, 0.88),
+          rgba(148, 163, 184, 0.72)
+        );
+        border: 2px solid rgba(255, 255, 255, 0.65);
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+        transform: translate3d(0, 0, 0);
+        will-change: transform;
+      }
+
+      .joystick-zone.is-active .joystick-knob {
+        background: radial-gradient(
+          circle at 35% 35%,
+          rgba(224, 242, 254, 0.95),
+          rgba(56, 189, 248, 0.82)
+        );
+      }
+
+      /* 右側：アクションボタン群（左下＝ジャンプ、右上＝攻撃） */
+      .action-buttons-zone {
+        position: absolute;
+        right: max(20px, calc(env(safe-area-inset-right, 0px) + 14px));
+        bottom: max(18px, calc(env(safe-area-inset-bottom, 0px) + 12px));
+        width: 184px;
+        height: 172px;
+        pointer-events: auto;
+        touch-action: none;
+      }
+
+      .action-btn {
+        position: absolute;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 800;
+        letter-spacing: 0.04em;
+        color: rgba(255, 255, 255, 0.92);
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+        box-shadow: 0 5px 16px rgba(0, 0, 0, 0.4);
+        transform: scale(1);
+        transition: transform 0.06s ease, filter 0.06s ease;
+        touch-action: none;
+      }
+
+      /* 左下：ジャンプボタン */
+      .action-btn--jump {
+        left: 6px;
+        bottom: 4px;
+        width: 80px;
+        height: 80px;
+        font-size: 14px;
+        background: radial-gradient(
+          circle at 35% 30%,
+          rgba(56, 189, 248, 0.72),
+          rgba(2, 132, 199, 0.68)
+        );
+        border: 2.5px solid rgba(186, 230, 253, 0.68);
+      }
+
+      /* 右上：攻撃ボタン */
+      .action-btn--attack {
+        right: 4px;
+        top: 6px;
+        width: 74px;
+        height: 74px;
+        font-size: 14px;
+        background: radial-gradient(
+          circle at 35% 30%,
+          rgba(251, 146, 60, 0.72),
+          rgba(225, 29, 72, 0.66)
+        );
+        border: 2.5px solid rgba(254, 215, 170, 0.68);
+      }
+
+      .action-btn.is-pressed {
+        transform: scale(0.91);
+        filter: brightness(1.22);
+      }
+
+      /* 画面の高さが小さいスマホ横持ち時のサイズ微調整 */
+      @media (max-height: 400px) {
+        .joystick-zone {
+          transform: scale(0.88);
+          transform-origin: bottom left;
+        }
+        .action-buttons-zone {
+          transform: scale(0.88);
+          transform-origin: bottom right;
+        }
+      }
+
+      /* ===== 縦持ち時の横画面案内オーバーレイ（横持ち専用制御） ===== */
+      .orientation-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 50;
+        background: rgba(11, 17, 32, 0.96);
+        color: #f8fafc;
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+        padding: 24px;
+        text-align: center;
+      }
+
+      .orientation-overlay.is-visible {
+        display: flex;
+      }
+
+      .orientation-icon {
+        width: 68px;
+        height: 40px;
+        border: 3px solid #38bdf8;
+        border-radius: 8px;
+        position: relative;
+        animation: rotatePhoneHint 2.2s ease-in-out infinite;
+      }
+
+      .orientation-icon::after {
+        content: '';
+        position: absolute;
+        right: 5px;
+        top: 50%;
+        transform: translateY(-50%);
+        width: 4px;
+        height: 4px;
+        border-radius: 50%;
+        background: #38bdf8;
+      }
+
+      .orientation-title {
+        font-size: 18px;
+        font-weight: 700;
+        color: #f8fafc;
+      }
+
+      .orientation-sub {
+        font-size: 13px;
+        color: #94a3b8;
+        line-height: 1.6;
+      }
+
+      @keyframes rotatePhoneHint {
+        0%,
+        20% {
+          transform: rotate(-90deg);
+        }
+        55%,
+        85% {
+          transform: rotate(0deg);
+        }
+        100% {
+          transform: rotate(-90deg);
+        }
+      }
+
+      /* ===== 右上：全画面 ON/OFF 切り替えボタン ===== */
+      .fullscreen-btn {
+        position: fixed;
+        top: max(14px, calc(env(safe-area-inset-top, 0px) + 10px));
+        right: max(16px, calc(env(safe-area-inset-right, 0px) + 12px));
+        z-index: 60;
+        width: 46px;
+        height: 46px;
+        border-radius: 12px;
+        border: 1.5px solid rgba(226, 232, 240, 0.35);
+        background: rgba(15, 23, 42, 0.65);
+        color: #f8fafc;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
+        backdrop-filter: blur(4px);
+        -webkit-backdrop-filter: blur(4px);
+        transition: transform 0.08s ease, background-color 0.15s ease, border-color 0.15s ease;
+        touch-action: manipulation;
+      }
+
+      .fullscreen-btn:hover {
+        background: rgba(30, 41, 59, 0.82);
+        border-color: rgba(125, 211, 252, 0.65);
+      }
+
+      .fullscreen-btn:active {
+        transform: scale(0.92);
+      }
+
+      .fullscreen-btn.is-fullscreen {
+        border-color: rgba(56, 189, 248, 0.75);
+        background: rgba(15, 23, 42, 0.78);
+      }
+
+      .fullscreen-btn svg {
+        width: 22px;
+        height: 22px;
+        stroke: currentColor;
+        stroke-width: 2.2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        fill: none;
+        pointer-events: none;
+      }
+
+      /* Fullscreen API 非対応端末（iPhone Safari等）用の案内トースト */
+      .fullscreen-toast {
+        position: fixed;
+        top: max(68px, calc(env(safe-area-inset-top, 0px) + 64px));
+        right: max(16px, calc(env(safe-area-inset-right, 0px) + 12px));
+        z-index: 65;
+        max-width: 300px;
+        padding: 10px 14px;
+        border-radius: 10px;
+        background: rgba(15, 23, 42, 0.92);
+        border: 1px solid rgba(56, 189, 248, 0.5);
+        color: #e2e8f0;
+        font-size: 12.5px;
+        line-height: 1.5;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+        opacity: 0;
+        transform: translateY(-6px);
+        pointer-events: none;
+        transition: opacity 0.2s ease, transform 0.2s ease;
+      }
+
+      .fullscreen-toast.is-visible {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,240 @@
+import { Container, Graphics, Sprite } from 'pixi.js';
+import type { PlayerTextures } from '../assets/playerAssets';
+import { PLAYER_CONFIG } from '../config/constants';
+
+/** キャラクター描画更新に渡す状態情報 */
+export interface CharacterVisualState {
+  /** 向いている方向 (1: 右, -1: 左) */
+  facing: 1 | -1;
+  /** X軸速度 (px/s) */
+  vx: number;
+  /** Y軸速度 (px/s) */
+  vy: number;
+  /** 接地しているか */
+  grounded: boolean;
+}
+
+/**
+ * プレイヤーの見た目（スプライトや仮図形）を抽象化するインターフェース。
+ */
+export interface ICharacterVisual {
+  /** 足元中央 (0, 0) を基準とする描画コンテナ */
+  readonly view: Container;
+  /** 毎フレームのアニメーション・向き更新 */
+  update(state: CharacterVisualState, dt: number): void;
+}
+
+/**
+ * 実写ぬいぐるみ2コマ（羽下げ・羽上げ）を用いたコマ撮り風スプライトアニメーションクラス。
+ * - 待機: 呼吸する柔らかい伸縮 ＋ ときどき小さくパタッと羽を動かす
+ * - 歩行: 羽下げ⇄羽上げのパタパタ切り替え ＋ ぴょこぴょこ跳ねるバウンス＆前後の傾き
+ * - ジャンプ上昇: 縦ストレッチ ＋ 羽上げポーズ
+ * - 落下中: 空中でパタパタ羽ばたくアニメーション
+ * - 着地瞬間: ぬいぐるみらしいぷにっとしたスクワッシュ（潰れ→弾성復帰）
+ */
+export class PenguinSpriteVisual implements ICharacterVisual {
+  public readonly view = new Container();
+
+  private readonly shadow = new Graphics();
+  private readonly bodyMotion = new Container();
+  private readonly sprite: Sprite;
+  private readonly textures: PlayerTextures;
+
+  /** テクスチャ原寸から目標表示高さに合わせる基準スケール */
+  private readonly baseScale: number;
+
+  private walkPhase = 0;
+  private idleTimer = 0;
+  private airFlapTimer = 0;
+
+  /** スクワッシュ＆ストレッチ変形量（1.0 が基準） */
+  private deformX = 1;
+  private deformY = 1;
+  private wasGrounded = false;
+  private prevVy = 0;
+
+  constructor(textures: PlayerTextures, targetHeight = PLAYER_CONFIG.visualHeight) {
+    this.textures = textures;
+
+    // 足元の接地影（ステージへの馴染みとジャンプ高度の視認性を高める）
+    this.shadow.ellipse(0, -2, 18, 5).fill({ color: 0x0f172a, alpha: 0.28 });
+
+    this.sprite = new Sprite(textures.wingDown);
+    // 足元中央を原点 (0, 0) に設定
+    this.sprite.anchor.set(0.5, 1.0);
+
+    const texHeight = Math.max(1, textures.wingDown.height);
+    this.baseScale = targetHeight / texHeight;
+    this.sprite.scale.set(this.baseScale);
+
+    this.bodyMotion.addChild(this.sprite);
+    this.view.addChild(this.shadow, this.bodyMotion);
+  }
+
+  public update(state: CharacterVisualState, dt: number): void {
+    // 1. 離陸・着地瞬間のスクワッシュ＆ストレッチ検出
+    if (this.wasGrounded && !state.grounded && state.vy < -100) {
+      // ジャンプ離陸：縦にシュッと伸びる
+      this.deformX = 0.86;
+      this.deformY = 1.15;
+      this.airFlapTimer = 0;
+    } else if (!this.wasGrounded && state.grounded) {
+      // 着地：落下速度に応じてぷにっと横に潰れる
+      const impact = Math.min(Math.abs(this.prevVy) / 700, 1);
+      this.deformX = 1 + 0.2 * impact;
+      this.deformY = 1 - 0.17 * impact;
+    }
+
+    // 変形を 1.0 へ滑らかに減衰復帰
+    const recover = 1 - Math.exp(-14 * dt);
+    this.deformX += (1 - this.deformX) * recover;
+    this.deformY += (1 - this.deformY) * recover;
+
+    const speedRatio = Math.min(Math.abs(state.vx) / PLAYER_CONFIG.moveSpeed, 1);
+    let hopY = 0;
+    let tilt = 0;
+    let breathX = 1;
+    let breathY = 1;
+    let useWingUp = false;
+
+    if (state.grounded) {
+      this.airFlapTimer = 0;
+
+      if (speedRatio > 0.06) {
+        // 2A. 地上歩行：よちよちホップ＆前後スイング＆パタパタ切り替え
+        this.idleTimer = 0;
+        this.walkPhase += dt * (8 + speedRatio * 9);
+
+        const sinWave = Math.sin(this.walkPhase);
+        // 1歩ごとにぴょこんと跳ねる
+        hopY = -Math.abs(sinWave) * 5.5 * speedRatio;
+        // 前後にちょこちょこ傾く
+        tilt = sinWave * 0.085 * speedRatio;
+        // 跳ね上がっている半周期で羽を上げる（パタパタ歩き）
+        useWingUp = Math.abs(sinWave) > 0.52;
+      } else {
+        // 2B. 地上待機：柔らかい呼吸と、約3.4秒ごとの小さな羽パタッ演出
+        this.walkPhase = 0;
+        this.idleTimer += dt;
+
+        const breath = Math.sin(this.idleTimer * 2.6) * 0.018;
+        breathX = 1 - breath;
+        breathY = 1 + breath;
+
+        // ときどき嬉しそうに1回パタッとする
+        const cycle = this.idleTimer % 3.4;
+        useWingUp = cycle > 3.18 && cycle < 3.34;
+      }
+    } else {
+      // 2C. 空中（ジャンプ上昇〜落下）
+      this.walkPhase = 0;
+      this.idleTimer = 0;
+
+      if (state.vy < -90) {
+        // 上昇中：元気よく羽をバンザイして少し上向きに傾く
+        useWingUp = true;
+        tilt = -0.06;
+      } else if (state.vy > 110) {
+        // 落下中：空中で一生懸命パタパタ羽ばたく
+        this.airFlapTimer += dt * 15;
+        useWingUp = Math.sin(this.airFlapTimer) > 0;
+        tilt = 0.05;
+      } else {
+        // ジャンプ頂点付近
+        useWingUp = false;
+        tilt = 0;
+      }
+    }
+
+    // 3. テクスチャとトランスフォームの反映
+    this.sprite.texture = useWingUp ? this.textures.wingUp : this.textures.wingDown;
+
+    // 向き反転は view ではなく sprite/bodyMotion 側で行い、傾き方向も向きに合わせる
+    this.bodyMotion.position.y = hopY;
+    this.bodyMotion.rotation = tilt * state.facing;
+    this.bodyMotion.scale.set(
+      state.facing * this.deformX * breathX,
+      this.deformY * breathY,
+    );
+
+    // 影の表示（接地中〜低空ホップ時は濃く、ジャンプ中は薄く小さく）
+    if (state.grounded) {
+      const hopRatio = Math.min(Math.abs(hopY) / 6, 1);
+      this.shadow.visible = true;
+      this.shadow.scale.set(1 - hopRatio * 0.15, 1);
+      this.shadow.alpha = 1 - hopRatio * 0.25;
+    } else {
+      this.shadow.visible = false;
+    }
+
+    this.wasGrounded = state.grounded;
+    this.prevVy = state.vy;
+  }
+}
+
+/**
+ * フォールバック用の仮図形ペンギン（テクスチャ未ロード時用）。
+ */
+export class PlaceholderPenguinVisual implements ICharacterVisual {
+  public readonly view = new Container();
+
+  private readonly bodyContainer = new Container();
+  private readonly leftFoot = new Graphics();
+  private readonly rightFoot = new Graphics();
+  private readonly wing = new Graphics();
+
+  private walkPhase = 0;
+
+  constructor() {
+    this.drawFoot(this.leftFoot, 0xd97706);
+    this.leftFoot.position.set(-6, -4);
+
+    const body = new Graphics();
+    body.roundRect(-16, -50, 32, 46, 15).fill(0x1e293b);
+    body.roundRect(-4, -38, 18, 31, 9).fill(0xf8fafc);
+    body.circle(7, -40, 4.5).fill(0xffffff);
+    body.circle(8.5, -40, 2.2).fill(0x0f172a);
+    body.poly([15, -39, 24, -35, 15, -32]).fill(0xf59e0b);
+
+    this.wing.roundRect(-5, -2, 10, 22, 5).fill(0x334155);
+    this.wing.position.set(-3, -33);
+
+    this.drawFoot(this.rightFoot, 0xf59e0b);
+    this.rightFoot.position.set(5, -4);
+
+    this.bodyContainer.addChild(body, this.wing);
+    this.view.addChild(this.leftFoot, this.bodyContainer, this.rightFoot);
+  }
+
+  public update(state: CharacterVisualState, dt: number): void {
+    this.view.scale.x = state.facing;
+
+    const speedRatio = Math.min(Math.abs(state.vx) / 300, 1);
+
+    if (state.grounded && speedRatio > 0.05) {
+      this.walkPhase += dt * (10 + speedRatio * 8);
+      const swing = Math.sin(this.walkPhase) * 6 * speedRatio;
+
+      this.leftFoot.position.set(-5 - swing, -4);
+      this.rightFoot.position.set(4 + swing, -4);
+      this.bodyContainer.position.y = -Math.abs(Math.sin(this.walkPhase)) * 2.5;
+      this.wing.rotation = Math.sin(this.walkPhase) * 0.25;
+    } else if (!state.grounded) {
+      this.walkPhase = 0;
+      this.leftFoot.position.set(-6, -6);
+      this.rightFoot.position.set(4, -5);
+      this.bodyContainer.position.y = 0;
+      this.wing.rotation = state.vy < 0 ? -0.45 : -0.7;
+    } else {
+      this.walkPhase = 0;
+      this.leftFoot.position.set(-5, -4);
+      this.rightFoot.position.set(5, -4);
+      this.bodyContainer.position.y = 0;
+      this.wing.rotation = 0.08;
+    }
+  }
+
+  private drawFoot(g: Graphics, color: number): void {
+    g.roundRect(-7, -3, 15, 7, 3.5).fill(color);
+  }
+}
