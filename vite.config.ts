@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite';
 
 export default defineConfig({
-  base: './',
+  base: './Penki-2d-Action/',
   server: {
     allowedHosts: true,
     host: true,
