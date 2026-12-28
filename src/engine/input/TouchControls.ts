@@ -31,6 +31,8 @@ export class TouchControls {
   private static readonly MAX_STICK_RADIUS = 40;
   /** 左右入力がONになる水平デッドゾーン比率 (0.0 ~ 1.0) */
   private static readonly HORIZONTAL_DEADZONE = 0.22;
+  /** 下入力（すり抜け床の降下等）がONになる垂直デッドゾーン比率 (0.0 ~ 1.0) */
+  private static readonly VERTICAL_DOWN_DEADZONE = 0.5;
 
   /** 右側ボタンエリアで追跡中の pointerId と押下中アクションのマップ */
   private readonly activeButtonPointers = new Map<number, ActionButtonType | null>();
@@ -214,13 +216,16 @@ export class TouchControls {
     const cssY = scale > 0 ? clampedY / scale : clampedY;
     this.joystickKnob.style.transform = `translate3d(${cssX.toFixed(1)}px, ${cssY.toFixed(1)}px, 0)`;
 
-    // 水平軸の正規化値 (-1.0 ~ +1.0) から左右入力を決定
+    // 水平軸・下方向軸の正規化値 (-1.0 ~ +1.0) から入力を決定
     const normalizedX = maxRadius > 0 ? clampedX / maxRadius : 0;
+    const normalizedY = maxRadius > 0 ? clampedY / maxRadius : 0;
     const moveLeft = normalizedX <= -TouchControls.HORIZONTAL_DEADZONE;
     const moveRight = normalizedX >= TouchControls.HORIZONTAL_DEADZONE;
+    const moveDown = normalizedY >= TouchControls.VERTICAL_DOWN_DEADZONE;
 
     this.input.setVirtualAction('left', moveLeft);
     this.input.setVirtualAction('right', moveRight);
+    this.input.setVirtualAction('down', moveDown);
   }
 
   private releaseJoystick(): void {
@@ -229,6 +234,7 @@ export class TouchControls {
     this.joystickKnob.style.transform = 'translate3d(0, 0, 0)';
     this.input.setVirtualAction('left', false);
     this.input.setVirtualAction('right', false);
+    this.input.setVirtualAction('down', false);
   }
 
   // ===== 右側アクションボタン制御（左下ジャンプ・右上攻撃） =====

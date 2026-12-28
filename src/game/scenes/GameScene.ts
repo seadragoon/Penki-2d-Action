@@ -2,16 +2,16 @@ import { Container, Graphics, Text, TextStyle } from 'pixi.js';
 import { Camera2D } from '../../engine/camera/Camera2D';
 import type { Game } from '../../engine/core/Game';
 import { Scene } from '../../engine/core/Scene';
-import { intersectsAABB } from '../../engine/physics/AABB';
+import { intersectsAABB, type Rect } from '../../engine/physics/AABB';
 import { Player } from '../entities/Player';
-import type { StageData } from '../level/StageTypes';
+import { isOneWayPlatform, type StageData } from '../level/StageTypes';
 import { STAGES } from '../level/stages';
 import { StageView } from '../level/StageView';
 
 /**
- * 横スクロールアクション本編シーン（Phase 1 最小構成）。
+ * 横スクロールアクション本編シーン。
  * - worldContainer: カメラ追従でスクロールするステージ＆エンティティ空間
- * - uiContainer: 画面固定のステージ名・操作ガイド・クリア通知表示
+ * - uiContainer: 画面固定のステージ名・状態表示・操作ガイド・クリア通知表示
  */
 export class GameScene extends Scene {
   private readonly game: Game;
@@ -22,10 +22,13 @@ export class GameScene extends Scene {
 
   private stageIndex: number;
   private currentStage!: StageData;
+  private solidPlatforms: Rect[] = [];
+  private oneWayPlatforms: Rect[] = [];
   private stageView: StageView | null = null;
   private readonly player = new Player();
 
   private stageTitleText!: Text;
+  private stateBadgeText!: Text;
   private helpText!: Text;
   private lastTouchMode = false;
   private bannerContainer!: Container;
@@ -77,8 +80,9 @@ export class GameScene extends Scene {
       return;
     }
 
-    // プレイヤー更新
-    this.player.fixedUpdate(dt, input, this.currentStage.platforms);
+    // プレイヤー更新（ソリッド地形＋すり抜け床）
+    this.player.fixedUpdate(dt, input, this.solidPlatforms, this.oneWayPlatforms);
+    this.updateStateBadge();
 
     // ステージ下端より下へ落下したらスタート地点へリスポーン
     if (this.player.y > this.currentStage.height + 120) {
@@ -108,6 +112,17 @@ export class GameScene extends Scene {
     this.clearTransitionTimer = 0;
     this.bannerContainer.visible = false;
 
+    // 地形コライダーをソリッド床とすり抜け床に事前分類（毎フレームの配列生成を回避）
+    this.solidPlatforms = [];
+    this.oneWayPlatforms = [];
+    for (const plat of this.currentStage.platforms) {
+      if (isOneWayPlatform(plat)) {
+        this.oneWayPlatforms.push(plat);
+      } else {
+        this.solidPlatforms.push(plat);
+      }
+    }
+
     // 既存ステージ描画の破棄
     if (this.stageView) {
       this.worldContainer.removeChild(this.stageView.container);
@@ -129,6 +144,7 @@ export class GameScene extends Scene {
 
   private respawnPlayer(): void {
     this.player.spawnAt(this.currentStage.spawn.x, this.currentStage.spawn.y);
+    this.updateStateBadge();
     this.camera.snapTo(this.player.centerX, this.player.centerY);
     this.camera.applyTo(this.worldContainer);
   }
@@ -149,10 +165,10 @@ export class GameScene extends Scene {
     this.loadStage(nextIndex);
   }
 
-  /** 画面左上のステージ情報・操作説明と中央クリアバナーを構築 */
+  /** 画面左上のステージ情報・状態バッジ・操作説明と中央クリアバナーを構築 */
   private buildHUD(): void {
     const hudPanel = new Graphics();
-    hudPanel.roundRect(16, 16, 470, 74, 10).fill({ color: 0x0f172a, alpha: 0.72 });
+    hudPanel.roundRect(16, 16, 610, 76, 10).fill({ color: 0x0f172a, alpha: 0.72 });
 
     const titleStyle = new TextStyle({
       fontFamily: 'sans-serif',
@@ -163,9 +179,19 @@ export class GameScene extends Scene {
     this.stageTitleText = new Text({ text: '', style: titleStyle });
     this.stageTitleText.position.set(30, 26);
 
+    const badgeStyle = new TextStyle({
+      fontFamily: 'monospace',
+      fontSize: 13,
+      fontWeight: 'bold',
+      fill: 0x38bdf8,
+    });
+    this.stateBadgeText = new Text({ text: '', style: badgeStyle });
+    this.stateBadgeText.anchor.set(1, 0);
+    this.stateBadgeText.position.set(612, 30);
+
     const helpStyle = new TextStyle({
       fontFamily: 'sans-serif',
-      fontSize: 14,
+      fontSize: 13.5,
       fill: 0xcbd5e1,
     });
     this.helpText = new Text({
@@ -198,12 +224,24 @@ export class GameScene extends Scene {
     this.bannerText.position.set(this.game.width * 0.5, this.game.height * 0.5);
 
     this.bannerContainer.addChild(bannerBg, this.bannerText);
-    this.uiContainer.addChild(hudPanel, this.stageTitleText, this.helpText, this.bannerContainer);
+    this.uiContainer.addChild(
+      hudPanel,
+      this.stageTitleText,
+      this.stateBadgeText,
+      this.helpText,
+      this.bannerContainer,
+    );
+  }
+
+  private updateStateBadge(): void {
+    const surfaceTag = this.player.groundedOnOneWay ? ' [ONE-WAY]' : '';
+    const stateLabel = (this.player.state ?? 'idle').toUpperCase();
+    this.stateBadgeText.text = `STATE: ${stateLabel}${surfaceTag}`;
   }
 
   private updateHelpText(): void {
     this.helpText.text = this.lastTouchMode
-      ? '左スティック: 移動   左下(JUMP): ジャンプ   右上(ATK): 攻撃(未実装)'
-      : '移動: ←→ / A・D   ジャンプ: Space / Z / W   リトライ: R   次ステージ: N';
+      ? '左スティック: 移動   JUMP(長押しで高): ジャンプ   下+JUMP: 床すり抜け'
+      : '移動: ←→/AD   ジャンプ(長押しで高): Space/Z/W   下+ジャンプ: 床すり抜け   R: リトライ';
   }
 }

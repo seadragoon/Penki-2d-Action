@@ -1,5 +1,5 @@
 import { Container, Graphics } from 'pixi.js';
-import type { PlatformData, StageData } from './StageTypes';
+import { isOneWayPlatform, type PlatformData, type StageData } from './StageTypes';
 
 /**
  * StageData からステージ背景装飾・地形ブロック・ゴール地点の仮グラフィックを生成するクラス。
@@ -45,9 +45,20 @@ export class StageView {
     const g = new Graphics();
 
     for (const p of platforms) {
-      const kind = p.kind ?? 'ground';
+      const kind = p.kind ?? (p.oneWay ? 'bridge' : 'ground');
 
-      if (kind === 'ground') {
+      if (kind === 'bridge' || isOneWayPlatform(p)) {
+        // すり抜け床（木製の桟橋足場：ソリッド床と一目で区別できる薄型デザイン）
+        const deckHeight = Math.min(10, p.height);
+        g.roundRect(p.x + 3, p.y + 5, Math.max(0, p.width - 6), deckHeight, 3).fill(0x78350f);
+        g.roundRect(p.x, p.y, p.width, deckHeight, 4).fill(0xd97706);
+        g.roundRect(p.x + 2, p.y + 1, Math.max(0, p.width - 4), 3, 1.5).fill(0xfef3c7);
+
+        // 板の継ぎ目ライン
+        for (let px = p.x + 32; px < p.x + p.width - 8; px += 32) {
+          g.rect(px, p.y + 2, 2, deckHeight - 3).fill({ color: 0x78350f, alpha: 0.72 });
+        }
+      } else if (kind === 'ground') {
         // 土台＋上部の雪・氷レイヤー
         g.rect(p.x, p.y, p.width, p.height).fill(0x334155);
         const capHeight = Math.min(14, p.height);

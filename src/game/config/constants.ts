@@ -6,6 +6,7 @@ export const SCREEN_HEIGHT = 720;
 export const DEFAULT_KEY_BINDINGS: Record<string, string[]> = {
   left: ['ArrowLeft', 'KeyA'],
   right: ['ArrowRight', 'KeyD'],
+  down: ['ArrowDown', 'KeyS'],
   jump: ['Space', 'KeyZ', 'KeyW', 'ArrowUp'],
   attack: ['KeyX', 'KeyJ'],
   reset: ['KeyR'],
@@ -31,6 +32,18 @@ export const PLAYER_CONFIG = {
 
   /** ジャンプ初速 (px/s, 上向きが負) */
   jumpVelocity: -670,
+  /** 可変ジャンプ：上昇中にジャンプボタンを離した際のY速度減衰率 (0.0 ~ 1.0) */
+  jumpCutMultiplier: 0.48,
+  /** コヨーテタイム：足場から踏み外した直後にジャンプ可能な猶予時間 (秒) */
+  coyoteTime: 0.1,
+  /** ジャンプバッファ：着地直前のジャンプ先行入力を保持する時間 (秒) */
+  jumpBufferTime: 0.12,
+
+  /** すり抜け床を「下＋ジャンプ」で降りる際の衝突無効化時間 (秒) */
+  oneWayDropDuration: 0.14,
+  /** すり抜け床から降り始める際の下向き初速 (px/s) */
+  oneWayDropVelocity: 90,
+
   /** 重力加速度 (px/s^2) */
   gravity: 1650,
   /** 最大落下速度 (px/s) */

@@ -1,6 +1,7 @@
 import { Container, Graphics, Sprite } from 'pixi.js';
 import type { PlayerTextures } from '../assets/playerAssets';
 import { PLAYER_CONFIG } from '../config/constants';
+import type { PlayerStateId } from './PlayerStates';
 
 /** キャラクター描画更新に渡す状態情報 */
 export interface CharacterVisualState {
@@ -12,6 +13,8 @@ export interface CharacterVisualState {
   vy: number;
   /** 接地しているか */
   grounded: boolean;
+  /** ステートマシン上の現在状態 */
+  state: PlayerStateId;
 }
 
 /**
