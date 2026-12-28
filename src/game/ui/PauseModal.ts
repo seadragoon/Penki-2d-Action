@@ -12,6 +12,7 @@ export interface PauseModalOpenParams {
   lives: number;
   hasReachedCheckpoint: boolean;
   isTouchDevice: boolean;
+  isMuted?: boolean;
 }
 
 /**
@@ -27,6 +28,7 @@ export class PauseModal {
   private readonly resumeBtn: PopButton;
   private readonly retryBtn: PopButton;
   private readonly titleBtn: PopButton;
+  private readonly muteBtn: PopButton;
 
   private selectedIndex: 0 | 1 | 2 = 0;
 
@@ -34,6 +36,7 @@ export class PauseModal {
     screenWidth: number;
     screenHeight: number;
     onAction: (action: PauseMenuAction) => void;
+    onToggleMute?: () => boolean;
   }) {
     const cx = options.screenWidth * 0.5;
     const cy = options.screenHeight * 0.5;
@@ -135,8 +138,23 @@ export class PauseModal {
     });
     this.titleBtn.view.position.set(cx + 194, cy + 106);
 
+    this.muteBtn = new PopButton({
+      label: '🔊 音: ON',
+      width: 124,
+      height: 36,
+      fontSize: 13.5,
+      variant: 'ghost',
+      onClick: () => {
+        if (options.onToggleMute) {
+          const nextMuted = options.onToggleMute();
+          this.setMutedState(nextMuted);
+        }
+      },
+    });
+    this.muteBtn.view.position.set(cx + 226, cy - 140);
+
     const footerHint = new Text({
-      text: 'Esc / P キーでゲーム再開  ・  ← → キーで選択、Enter / Space またはタップで決定',
+      text: 'Esc / P: 再開  ・  M: ミュート切替  ・  ← →: 選択、Enter / Space で決定',
       style: new TextStyle({
         fontFamily: 'sans-serif',
         fontSize: 12.5,
@@ -157,8 +175,13 @@ export class PauseModal {
       this.resumeBtn.view,
       this.retryBtn.view,
       this.titleBtn.view,
+      this.muteBtn.view,
       footerHint,
     );
+  }
+
+  public setMutedState(isMuted: boolean): void {
+    this.muteBtn.setLabel(isMuted ? '🔇 音: OFF' : '🔊 音: ON');
   }
 
   public get isOpen(): boolean {
@@ -169,6 +192,7 @@ export class PauseModal {
   public open(params: PauseModalOpenParams): void {
     this.selectedIndex = 0;
     this.updateSelectionVisual();
+    this.setMutedState(params.isMuted ?? false);
 
     const cpLabel = params.hasReachedCheckpoint ? '🚩 チェックポイント到達済' : 'スタート地点';
     this.statsText.text =

@@ -30,6 +30,7 @@ export class TitleScene extends Scene {
   private mascotContainer = new Container();
   private stageSelectBtn!: PopButton;
   private startBtn!: PopButton;
+  private muteBtn!: PopButton;
   private hintText!: Text;
 
   private animTime = 0;
@@ -46,6 +47,8 @@ export class TitleScene extends Scene {
     // タイトル画面ではゲーム用仮想パッドを隠し、画面タップで快適に操作できるようにする
     this.game.touch.setGameplayControlsVisible(false);
     this.game.input.clearAll();
+    this.game.sound?.setBgmDucked(false);
+    this.game.sound?.playBgm('bgm-title');
 
     this.buildDioramaBackground();
     this.buildMascotStage();
@@ -92,6 +95,10 @@ export class TitleScene extends Scene {
       dt,
     );
 
+    if (input.isJustPressed('toggleMute')) {
+      this.toggleMute();
+    }
+
     // キーボード操作（ステージ選択 ＆ ゲーム開始）
     if (input.isJustPressed('left')) {
       this.cycleStage(-1);
@@ -104,13 +111,21 @@ export class TitleScene extends Scene {
     }
   }
 
+  private toggleMute(): void {
+    if (!this.game.sound) return;
+    const muted = this.game.sound.toggleMute();
+    this.muteBtn.setLabel(muted ? '🔇 サウンド: OFF' : '🔊 サウンド: ON');
+  }
+
   private cycleStage(delta: number): void {
     this.selectedStageIndex =
       ((this.selectedStageIndex + delta) % STAGES.length + STAGES.length) % STAGES.length;
     this.stageSelectBtn.setLabel(this.formatStageLabel());
+    this.game.sound?.playSe('ui-select');
   }
 
   private startGame(): void {
+    this.game.sound?.playSe('ui-confirm');
     this.game.scenes.changeScene(new GameScene(this.game, this.selectedStageIndex));
   }
 
@@ -291,6 +306,17 @@ export class TitleScene extends Scene {
     this.lastTouchMode = this.game.touch.isTouchDevice;
     this.updateHintText();
 
+    const isMuted = this.game.sound?.isMuted ?? false;
+    this.muteBtn = new PopButton({
+      label: isMuted ? '🔇 サウンド: OFF' : '🔊 サウンド: ON',
+      width: 158,
+      height: 40,
+      fontSize: 14,
+      variant: 'ghost',
+      onClick: () => this.toggleMute(),
+    });
+    this.muteBtn.view.position.set(100, 38);
+
     this.root.addChild(
       card,
       subBadge,
@@ -298,6 +324,7 @@ export class TitleScene extends Scene {
       catchCopy,
       this.stageSelectBtn.view,
       this.startBtn.view,
+      this.muteBtn.view,
       this.hintText,
     );
   }

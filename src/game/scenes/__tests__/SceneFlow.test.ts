@@ -1,8 +1,10 @@
 import { Container } from 'pixi.js';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { SoundManager } from '../../../engine/audio/SoundManager';
 import type { Game } from '../../../engine/core/Game';
 import { SceneManager } from '../../../engine/core/SceneManager';
 import { InputManager } from '../../../engine/input/InputManager';
+import { registerDefaultGameSounds } from '../../audio/gameSounds';
 import { DEFAULT_KEY_BINDINGS, SCREEN_HEIGHT, SCREEN_WIDTH } from '../../config/constants';
 import { STAGES } from '../../level/stages';
 import { formatPlayTime, GameScene } from '../GameScene';
@@ -63,27 +65,34 @@ describe('formatPlayTime', () => {
 
 describe('シーン遷移フロー（TitleScene → GameScene → ResultScene）', () => {
   let input: InputManager | null = null;
+  let sound: SoundManager | null = null;
 
   afterEach(() => {
     input?.destroy();
     input = null;
+    sound?.destroy();
+    sound = null;
   });
 
   function createMockGame(): {
     game: Game;
     input: InputManager;
+    sound: SoundManager;
     scenes: SceneManager;
     getControlsVisible: () => boolean;
   } {
     const stage = new Container();
     const scenes = new SceneManager(stage);
     input = new InputManager(DEFAULT_KEY_BINDINGS);
+    sound = new SoundManager();
+    registerDefaultGameSounds(sound);
     let controlsVisible = true;
 
     const mockGame = {
       width: SCREEN_WIDTH,
       height: SCREEN_HEIGHT,
       input,
+      sound,
       scenes,
       touch: {
         isTouchDevice: false,
@@ -97,6 +106,7 @@ describe('シーン遷移フロー（TitleScene → GameScene → ResultScene）
     return {
       game: mockGame,
       input,
+      sound,
       scenes,
       getControlsVisible: () => controlsVisible,
     };

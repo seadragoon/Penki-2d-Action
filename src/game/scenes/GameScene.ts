@@ -12,6 +12,8 @@ import {
   type Hitbox,
   type Hurtbox,
 } from '../../engine/physics/Combat';
+import { ParticleSystem } from '../../engine/vfx/ParticleSystem';
+import { getBgmIdForTheme } from '../audio/gameSounds';
 import { PLAYER_CONFIG, SCORE_CONFIG } from '../config/constants';
 import type { Enemy } from '../entities/Enemy';
 import { createEnemy } from '../entities/EnemyTypes';
@@ -25,6 +27,13 @@ import { formatHudTime, formatScore, GameHud } from '../ui/GameHud';
 import { GameOverModal, type GameOverAction } from '../ui/GameOverModal';
 import { PauseModal, type PauseMenuAction } from '../ui/PauseModal';
 import { PopButton } from '../ui/PopButton';
+import {
+  emitAttackHitEffect,
+  emitCelebrationSparkles,
+  emitFootDust,
+  emitPlayerHurtEffect,
+  emitStompBounceEffect,
+} from '../vfx/gameEffects';
 import { ResultScene } from './ResultScene';
 import { TitleScene } from './TitleScene';
 
@@ -51,6 +60,7 @@ export class GameScene extends Scene {
   private readonly gimmickLayer = new Container();
   private readonly itemLayer = new Container();
   private readonly enemyLayer = new Container();
+  private readonly particles = new ParticleSystem();
   private readonly debugOverlay = new Graphics();
   private readonly uiContainer = new Container();
 
@@ -92,9 +102,11 @@ export class GameScene extends Scene {
   private completedRetries = 0;
   private clearedStagesCount = 0;
 
-  /** シーン内の進行フェーズ */
+  /** シーン内の進行フェーズとヒットストップ・足音砂埃タイマー */
   private phase: GamePhase = 'playing';
   private phaseTimer = 0;
+  private hitstopTimer = 0;
+  private runDustTimer = 0;
   private clearMenuIndex: 0 | 1 | 2 = 0;
 
   /** UI / HUD コンポーネント群 */
@@ -156,6 +168,7 @@ export class GameScene extends Scene {
       screenWidth: this.game.width,
       screenHeight: this.game.height,
       onAction: (action) => this.executePauseAction(action),
+      onToggleMute: () => this.game.sound?.toggleMute() ?? false,
     });
 
     this.gameOverModal = new GameOverModal({
@@ -174,6 +187,12 @@ export class GameScene extends Scene {
 
   public fixedUpdate(dt: number): void {
     const { input } = this.game;
+
+    // Mキーでサウンドミュート切り替え
+    if (input.isJustPressed('toggleMute') && this.game.sound) {
+      const muted = this.game.sound.toggleMute();
+      this.pauseModal.setMutedState(muted);
+    }
 
     // F2キーで Hitbox / Hurtbox / 地形AABB のデバッグ表示を切り替え
     if (input.isJustPressed('toggleDebug')) {
@@ -195,6 +214,7 @@ export class GameScene extends Scene {
 
     // 2. ゲームオーバー選択モーダル中
     if (this.phase === 'game-over') {
+      this.particles.update(dt);
       const action = this.gameOverModal.handleInput(input);
       if (action) {
         this.executeGameOverAction(action);
@@ -205,6 +225,9 @@ export class GameScene extends Scene {
     // 3. 落下ミス・HP0ミス演出中の更新
     if (this.phase === 'miss') {
       this.phaseTimer -= dt;
+      this.particles.update(dt);
+      this.camera.updateShake(dt);
+      this.camera.applyTo(this.worldContainer);
       this.refreshHud(dt);
       if (
         this.phaseTimer <= 0 ||
@@ -219,6 +242,7 @@ export class GameScene extends Scene {
 
     // 4. 中間ステージクリア選択モーダル中の更新
     if (this.phase === 'stage-clear') {
+      this.particles.update(dt);
       this.updateStageClearModalInput();
       return;
     }
@@ -226,6 +250,7 @@ export class GameScene extends Scene {
     // 5. 最終ステージクリア → リザルト画面への遷移演出中
     if (this.phase === 'all-clear-transition') {
       this.phaseTimer -= dt;
+      this.particles.update(dt);
       this.refreshHud(dt);
       if (this.phaseTimer <= 0 || input.isJustPressed('confirm')) {
         this.goToResultScene();
@@ -252,18 +277,34 @@ export class GameScene extends Scene {
       return;
     }
 
+    // ヒットストップ中はエンティティの物理進行を瞬間凍結し、シェイクとパーティクルのみ進める
+    if (this.hitstopTimer > 0) {
+      this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
+      this.particles.update(dt);
+      this.camera.updateShake(dt);
+      this.camera.applyTo(this.worldContainer);
+      this.refreshHud(dt);
+      return;
+    }
+
     this.stageElapsedSec += dt;
 
     // 1. 動く足場の移動と、上に乗っているプレイヤー／敵のライド追従
     this.updateMovingPlatformsAndCarry(dt);
 
-    // 2. プレイヤー物理・ステート・攻撃更新
+    // 2. プレイヤー物理・ステート・攻撃更新＋アクション変化に伴う砂埃・SE発火
+    const wasGrounded = this.player.grounded;
+    const prevVy = this.player.vy;
+    const wasAttacking = this.player.isAttacking;
+
     this.player.fixedUpdate(
       dt,
       input,
       this.activeSolidPlatforms,
       this.activeOneWayPlatforms,
     );
+
+    this.handlePlayerMovementFeedback(dt, wasGrounded, prevVy, wasAttacking);
 
     // 3. 敵キャラクター群の移動・AI更新
     this.updateEnemies(dt);
@@ -274,7 +315,8 @@ export class GameScene extends Scene {
     // 5. 踏みつけ＆ Hitbox / Hurtbox（攻撃・敵接触・トゲ）の戦闘衝突解決
     this.resolveStageCombat();
 
-    // 6. HUD 表示の同期
+    // 6. パーティクル・HUD 表示の同期
+    this.particles.update(dt);
     this.refreshHud(dt);
 
     if (this.showDebugColliders) {
@@ -298,8 +340,9 @@ export class GameScene extends Scene {
       this.onReachGoal();
     }
 
-    // カメラ追従
+    // カメラ追従＆シェイク合成＆パララックス背景更新
     this.camera.follow(this.player.centerX, this.player.centerY, dt);
+    this.stageView?.updateParallax(this.camera.x, this.camera.y);
     this.camera.applyTo(this.worldContainer);
   }
 
@@ -315,6 +358,8 @@ export class GameScene extends Scene {
     this.phase = 'paused';
     this.game.touch.setGameplayControlsVisible(false);
     this.game.input.clearAll();
+    this.game.sound?.setBgmDucked(true);
+    this.game.sound?.playSe('ui-select');
     this.pauseModal.open({
       stageName: `${this.currentStage.name} (${this.stageIndex + 1}/${STAGES.length})`,
       score: this.score,
@@ -322,11 +367,14 @@ export class GameScene extends Scene {
       lives: this.lives,
       hasReachedCheckpoint: this.hasReachedCheckpoint,
       isTouchDevice: this.game.touch.isTouchDevice,
+      isMuted: this.game.sound?.isMuted ?? false,
     });
   }
 
   private executePauseAction(action: PauseMenuAction): void {
     this.pauseModal.close();
+    this.game.sound?.setBgmDucked(false);
+    this.game.sound?.playSe('ui-confirm');
 
     if (action === 'resume') {
       this.phase = 'playing';
@@ -347,6 +395,7 @@ export class GameScene extends Scene {
 
   private executeGameOverAction(action: GameOverAction): void {
     this.gameOverModal.close();
+    this.game.sound?.playSe('ui-confirm');
 
     if (action === 'retry-stage') {
       this.lives = PLAYER_CONFIG.initialLives;
@@ -356,6 +405,43 @@ export class GameScene extends Scene {
     }
 
     this.returnToTitle();
+  }
+
+  /** ヒットストップ（瞬間フリーズ演出）を発動する */
+  private triggerHitstop(durationSec: number): void {
+    this.hitstopTimer = Math.max(this.hitstopTimer, durationSec);
+  }
+
+  /** プレイヤーの離陸・着地・疾走・攻撃開始に応じた砂埃エフェクトとSEを発火する */
+  private handlePlayerMovementFeedback(
+    dt: number,
+    wasGrounded: boolean,
+    prevVy: number,
+    wasAttacking: boolean,
+  ): void {
+    const footX = this.player.centerX;
+    const footY = this.player.y + this.player.height;
+
+    if (wasGrounded && !this.player.grounded && this.player.state === 'jump') {
+      emitFootDust(this.particles, footX, footY, 'takeoff');
+      this.game.sound?.playSe('jump');
+      this.runDustTimer = 0;
+    } else if (!wasGrounded && this.player.grounded && prevVy > 130) {
+      emitFootDust(this.particles, footX, footY, 'land');
+      this.runDustTimer = 0.08;
+    } else if (this.player.grounded && Math.abs(this.player.vx) > 220) {
+      this.runDustTimer -= dt;
+      if (this.runDustTimer <= 0) {
+        emitFootDust(this.particles, footX, footY, 'step');
+        this.runDustTimer = 0.18;
+      }
+    } else {
+      this.runDustTimer = 0;
+    }
+
+    if (!wasAttacking && this.player.isAttacking) {
+      this.game.sound?.playSe('attack');
+    }
   }
 
   /** 動く足場を更新し、乗っているエンティティを追従移動させた上で有効コライダー配列を再構築する */
@@ -417,6 +503,13 @@ export class GameScene extends Scene {
       if (!cp.isActivated && this.player.hp > 0 && intersectsAABB(playerBox, cp.bounds)) {
         if (cp.activate()) {
           this.addScore(SCORE_CONFIG.checkpointBonus);
+          emitCelebrationSparkles(
+            this.particles,
+            cp.bounds.x + cp.bounds.width * 0.5,
+            cp.bounds.y + 18,
+            'checkpoint',
+          );
+          this.game.sound?.playSe('checkpoint');
           const nextPos = cp.getRespawnPosition(this.player.width, this.player.height);
           if (!this.hasReachedCheckpoint || nextPos.x >= this.activeRespawnPos.x) {
             this.activeRespawnPos = nextPos;
@@ -430,6 +523,13 @@ export class GameScene extends Scene {
       item.fixedUpdate(dt);
       if (item.tryCollectBy(this.player)) {
         this.addScore(SCORE_CONFIG.cakeCollect);
+        emitCelebrationSparkles(
+          this.particles,
+          this.player.centerX,
+          this.player.centerY,
+          'heal',
+        );
+        this.game.sound?.playSe('heal');
       }
     }
   }
@@ -500,16 +600,35 @@ export class GameScene extends Scene {
     let enemyDamaged = false;
     for (const ev of events) {
       if (ev.hurtbox.entityId === this.player.entityId) {
-        this.player.takeDamage(ev.damage, ev.knockbackDir);
+        if (this.player.takeDamage(ev.damage, ev.knockbackDir)) {
+          emitPlayerHurtEffect(
+            this.particles,
+            this.player.centerX,
+            this.player.centerY,
+          );
+          this.game.sound?.playSe('player-hurt');
+          this.camera.shake(7.5, 0.25);
+          this.triggerHitstop(0.065);
+        }
       } else {
         const targetEnemy = this.enemyById.get(ev.hurtbox.entityId);
         if (targetEnemy) {
           const wasAlive = targetEnemy.isAlive;
           if (targetEnemy.takeDamage(ev.damage, ev.knockbackDir)) {
             enemyDamaged = true;
-            if (wasAlive && !targetEnemy.isAlive) {
+            const defeated = wasAlive && !targetEnemy.isAlive;
+            if (defeated) {
               this.addScore(SCORE_CONFIG.enemyDefeat[targetEnemy.kind]);
             }
+            emitAttackHitEffect(
+              this.particles,
+              targetEnemy.centerX,
+              targetEnemy.centerY,
+              defeated,
+            );
+            this.game.sound?.playSe(defeated ? 'enemy-defeat' : 'enemy-hit');
+            this.camera.shake(defeated ? 4.8 : 3.2, 0.13);
+            this.triggerHitstop(defeated ? 0.052 : 0.038);
           }
         }
       }
@@ -548,16 +667,27 @@ export class GameScene extends Scene {
       return;
     }
 
+    let anyDefeated = false;
     for (const enemy of stompedEnemies) {
       const wasAlive = enemy.isAlive;
       const knockbackDir: -1 | 1 = enemy.centerX >= this.player.centerX ? 1 : -1;
       enemy.takeDamage(PLAYER_CONFIG.stompDamage, knockbackDir, true);
-      if (wasAlive && !enemy.isAlive) {
+      const defeated = wasAlive && !enemy.isAlive;
+      if (defeated) {
+        anyDefeated = true;
         this.addScore(SCORE_CONFIG.enemyDefeat[enemy.kind]);
+        emitAttackHitEffect(this.particles, enemy.centerX, enemy.centerY, true);
       }
     }
 
     this.player.bounceFromStomp(highestEnemyTop);
+    emitStompBounceEffect(this.particles, this.player.centerX, highestEnemyTop);
+    this.game.sound?.playSe('stomp');
+    if (anyDefeated) {
+      this.game.sound?.playSe('enemy-defeat');
+    }
+    this.camera.shake(3.6, 0.12);
+    this.triggerHitstop(0.038);
     this.syncStageCombatBoxes();
   }
 
@@ -571,11 +701,15 @@ export class GameScene extends Scene {
     this.currentStage = stageData;
     this.phase = 'playing';
     this.phaseTimer = 0;
+    this.hitstopTimer = 0;
+    this.runDustTimer = 0;
     this.noticeBanner.visible = false;
     this.clearModal.visible = false;
     this.pauseModal.close();
     this.gameOverModal.close();
     this.game.touch.setGameplayControlsVisible(true);
+    this.game.sound?.setBgmDucked(false);
+    this.game.sound?.playBgm(getBgmIdForTheme(this.currentStage.theme));
 
     if (resetStageStats) {
       this.stageElapsedSec = 0;
@@ -607,6 +741,7 @@ export class GameScene extends Scene {
       this.itemLayer,
       this.enemyLayer,
       this.player.container,
+      this.particles.container,
       this.debugOverlay,
     ]) {
       if (layer.parent === this.worldContainer) {
@@ -614,7 +749,7 @@ export class GameScene extends Scene {
       }
     }
 
-    // 新ステージ描画とギミック・アイテム・敵・プレイヤー・デバッグレイヤー配置
+    // 新ステージ描画とギミック・アイテム・敵・プレイヤー・パーティクル・デバッグレイヤー配置
     this.stageView = new StageView(this.currentStage);
     this.spawnStageGimmicksAndItems();
     this.spawnStageEnemies();
@@ -626,6 +761,7 @@ export class GameScene extends Scene {
       this.itemLayer,
       this.enemyLayer,
       this.player.container,
+      this.particles.container,
       this.debugOverlay,
     );
 
@@ -711,6 +847,8 @@ export class GameScene extends Scene {
   }
 
   private respawnPlayer(): void {
+    this.hitstopTimer = 0;
+    this.particles.clear();
     this.player.spawnAt(this.activeRespawnPos.x, this.activeRespawnPos.y, true);
     for (const mp of this.movingPlatforms) {
       mp.reset();
@@ -730,6 +868,7 @@ export class GameScene extends Scene {
       this.debugOverlay.clear();
     }
     this.camera.snapTo(this.player.centerX, this.player.centerY);
+    this.stageView?.updateParallax(this.camera.x, this.camera.y);
     this.camera.applyTo(this.worldContainer);
   }
 
@@ -785,6 +924,13 @@ export class GameScene extends Scene {
     this.completedTimeSec += this.stageElapsedSec;
     this.completedRetries += this.stageRetries;
     this.clearedStagesCount++;
+    emitCelebrationSparkles(
+      this.particles,
+      this.player.centerX,
+      this.player.y + 12,
+      'goal',
+    );
+    this.game.sound?.playSe('stage-clear');
     this.refreshHud(0);
 
     const isLastStage = this.stageIndex >= STAGES.length - 1;

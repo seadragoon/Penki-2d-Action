@@ -1,4 +1,5 @@
 import { Application, type Ticker } from 'pixi.js';
+import { SoundManager } from '../audio/SoundManager';
 import { InputManager } from '../input/InputManager';
 import { TouchControls } from '../input/TouchControls';
 import { FullscreenControl } from './FullscreenControl';
@@ -22,6 +23,7 @@ export class Game {
   public readonly input: InputManager;
   public readonly touch: TouchControls;
   public readonly fullscreen: FullscreenControl;
+  public readonly sound: SoundManager;
   public readonly scenes: SceneManager;
   public readonly width: number;
   public readonly height: number;
@@ -47,6 +49,7 @@ export class Game {
     this.input = new InputManager(options.bindings);
     this.touch = new TouchControls(this.input, document.body);
     this.fullscreen = new FullscreenControl(document.body, this.handleResize);
+    this.sound = new SoundManager();
     this.scenes = new SceneManager(this.app.stage);
   }
 

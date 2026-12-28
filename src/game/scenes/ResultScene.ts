@@ -44,6 +44,8 @@ export class ResultScene extends Scene {
   public onEnter(): void {
     this.game.touch.setGameplayControlsVisible(false);
     this.game.input.clearAll();
+    this.game.sound?.setBgmDucked(false);
+    this.game.sound?.playBgm('bgm-result');
 
     this.buildStarlightBackground();
     this.buildResultCard();
@@ -71,15 +73,26 @@ export class ResultScene extends Scene {
       dt,
     );
 
+    if (input.isJustPressed('toggleMute')) {
+      this.game.sound?.toggleMute();
+    }
+
     if (input.isJustPressed('left')) {
-      this.selectedIndex = 0;
-      this.updateSelectionVisual();
+      if (this.selectedIndex !== 0) {
+        this.selectedIndex = 0;
+        this.updateSelectionVisual();
+        this.game.sound?.playSe('ui-select');
+      }
     } else if (input.isJustPressed('right')) {
-      this.selectedIndex = 1;
-      this.updateSelectionVisual();
+      if (this.selectedIndex !== 1) {
+        this.selectedIndex = 1;
+        this.updateSelectionVisual();
+        this.game.sound?.playSe('ui-select');
+      }
     }
 
     if (input.isJustPressed('confirm') || input.isJustPressed('jump')) {
+      this.game.sound?.playSe('ui-confirm');
       if (this.selectedIndex === 0) {
         this.replayFromStart();
       } else {
@@ -89,6 +102,7 @@ export class ResultScene extends Scene {
     }
 
     if (input.isJustPressed('back')) {
+      this.game.sound?.playSe('ui-confirm');
       this.backToTitle();
     }
   }

@@ -1,0 +1,471 @@
+import type { SoundManager } from '../../engine/audio/SoundManager';
+import type { StageThemeId } from '../level/StageTypes';
+
+/** ゲーム内で使用する BGM 識別子 */
+export type GameBgmId =
+  | 'bgm-title'
+  | 'bgm-pastel-sky'
+  | 'bgm-dream-twilight'
+  | 'bgm-result';
+
+/** ゲーム内で使用する SE 識別子 */
+export type GameSeId =
+  | 'jump'
+  | 'stomp'
+  | 'attack'
+  | 'enemy-hit'
+  | 'enemy-defeat'
+  | 'player-hurt'
+  | 'heal'
+  | 'checkpoint'
+  | 'stage-clear'
+  | 'ui-select'
+  | 'ui-confirm';
+
+type WaveShape = 'sine' | 'triangle' | 'softSquare' | 'noise';
+
+interface ToneNote {
+  /** 開始時刻 (秒) */
+  startSec: number;
+  /** 持続時間 (秒) */
+  durationSec: number;
+  /** 開始周波数 (Hz) */
+  freqStart: number;
+  /** 終了周波数 (Hz、省略時は freqStart 固定) */
+  freqEnd?: number;
+  /** 波形種別 */
+  wave?: WaveShape;
+  /** 音量ゲイン (0.0 ~ 1.0) */
+  gain?: number;
+  /** アタック秒数 */
+  attackSec?: number;
+}
+
+const SAMPLE_RATE = 22050;
+
+/** ステージテーマに対応する BGM ID を返す */
+export function getBgmIdForTheme(theme: StageThemeId | undefined): GameBgmId {
+  return theme === 'dream-twilight' ? 'bgm-dream-twilight' : 'bgm-pastel-sky';
+}
+
+/**
+ * ゲーム標準の BGM / SE 一式をプロシージャル 16-bit PCM WAV として生成し、`SoundManager`（`@pixi/sound`）に登録する。
+ * 外部音声ファイル未配置の状態でも優しいオルゴール＆トイシンセ調のサウンドが再生され、
+ * 後から `soundManager.registerUrl()` で任意の `.mp3` / `.ogg` 音源へ差し替えることも可能。
+ */
+export function registerDefaultGameSounds(soundManager: SoundManager): void {
+  // ===== 効果音 (SE) =====
+
+  // 1. ジャンプ（ぴょん♪ 軽やかな上昇スイープ）
+  soundManager.registerBuffer(
+    'jump',
+    'se',
+    synthesizeWav(0.15, [
+      { startSec: 0, durationSec: 0.14, freqStart: 290, freqEnd: 620, wave: 'triangle', gain: 0.55 },
+      { startSec: 0.02, durationSec: 0.12, freqStart: 580, freqEnd: 920, wave: 'sine', gain: 0.22 },
+    ]),
+  );
+
+  // 2. 踏みつけ小ジャンプ（ぽよんっ♪ 弾力のある2段バウンス）
+  soundManager.registerBuffer(
+    'stomp',
+    'se',
+    synthesizeWav(0.2, [
+      { startSec: 0, durationSec: 0.07, freqStart: 210, freqEnd: 420, wave: 'triangle', gain: 0.6 },
+      { startSec: 0.05, durationSec: 0.14, freqStart: 420, freqEnd: 780, wave: 'sine', gain: 0.52 },
+    ]),
+  );
+
+  // 3. 羽スイング攻撃（シュッ☆ 風切り＋きらきらベル）
+  soundManager.registerBuffer(
+    'attack',
+    'se',
+    synthesizeWav(0.16, [
+      { startSec: 0, durationSec: 0.11, freqStart: 600, freqEnd: 240, wave: 'noise', gain: 0.28 },
+      { startSec: 0.02, durationSec: 0.12, freqStart: 880, freqEnd: 1320, wave: 'sine', gain: 0.32 },
+    ]),
+  );
+
+  // 4. 敵ヒット（ポカッ！）
+  soundManager.registerBuffer(
+    'enemy-hit',
+    'se',
+    synthesizeWav(0.14, [
+      { startSec: 0, durationSec: 0.09, freqStart: 240, freqEnd: 110, wave: 'softSquare', gain: 0.55 },
+      { startSec: 0, durationSec: 0.05, freqStart: 400, wave: 'noise', gain: 0.3 },
+    ]),
+  );
+
+  // 5. 敵撃破（ポン・ピョン♪ ポップな2音チャイム）
+  soundManager.registerBuffer(
+    'enemy-defeat',
+    'se',
+    synthesizeWav(0.24, [
+      { startSec: 0, durationSec: 0.09, freqStart: 523.25, freqEnd: 659.25, wave: 'triangle', gain: 0.52 },
+      { startSec: 0.08, durationSec: 0.15, freqStart: 783.99, freqEnd: 1046.5, wave: 'sine', gain: 0.55 },
+    ]),
+  );
+
+  // 6. プレイヤー被弾（あいたっ… 下降ワブル音）
+  soundManager.registerBuffer(
+    'player-hurt',
+    'se',
+    synthesizeWav(0.28, [
+      { startSec: 0, durationSec: 0.12, freqStart: 390, freqEnd: 220, wave: 'softSquare', gain: 0.5 },
+      { startSec: 0.11, durationSec: 0.16, freqStart: 250, freqEnd: 145, wave: 'softSquare', gain: 0.48 },
+    ]),
+  );
+
+  // 7. ケーキ回復（キラキラ〜♪ 上昇アルペジオ）
+  soundManager.registerBuffer(
+    'heal',
+    'se',
+    synthesizeWav(0.42, [
+      { startSec: 0.0, durationSec: 0.14, freqStart: 523.25, wave: 'sine', gain: 0.45 },
+      { startSec: 0.08, durationSec: 0.14, freqStart: 659.25, wave: 'sine', gain: 0.46 },
+      { startSec: 0.16, durationSec: 0.16, freqStart: 783.99, wave: 'sine', gain: 0.48 },
+      { startSec: 0.24, durationSec: 0.18, freqStart: 1046.5, wave: 'triangle', gain: 0.52 },
+    ]),
+  );
+
+  // 8. チェックポイント点灯（ティロリロン♪）
+  soundManager.registerBuffer(
+    'checkpoint',
+    'se',
+    synthesizeWav(0.45, [
+      { startSec: 0.0, durationSec: 0.11, freqStart: 587.33, wave: 'triangle', gain: 0.48 },
+      { startSec: 0.09, durationSec: 0.11, freqStart: 739.99, wave: 'triangle', gain: 0.48 },
+      { startSec: 0.18, durationSec: 0.26, freqStart: 880.0, wave: 'sine', gain: 0.55 },
+    ]),
+  );
+
+  // 9. ステージクリアファンファーレ
+  soundManager.registerBuffer(
+    'stage-clear',
+    'se',
+    synthesizeWav(0.95, [
+      { startSec: 0.0, durationSec: 0.13, freqStart: 523.25, wave: 'triangle', gain: 0.5 },
+      { startSec: 0.12, durationSec: 0.13, freqStart: 659.25, wave: 'triangle', gain: 0.5 },
+      { startSec: 0.24, durationSec: 0.13, freqStart: 783.99, wave: 'triangle', gain: 0.52 },
+      { startSec: 0.38, durationSec: 0.54, freqStart: 1046.5, wave: 'triangle', gain: 0.58 },
+      { startSec: 0.38, durationSec: 0.54, freqStart: 523.25, wave: 'sine', gain: 0.32 },
+    ]),
+  );
+
+  // 10. UI カーソル移動・決定
+  soundManager.registerBuffer(
+    'ui-select',
+    'se',
+    synthesizeWav(0.07, [
+      { startSec: 0, durationSec: 0.06, freqStart: 660, freqEnd: 760, wave: 'sine', gain: 0.35 },
+    ]),
+  );
+  soundManager.registerBuffer(
+    'ui-confirm',
+    'se',
+    synthesizeWav(0.18, [
+      { startSec: 0, durationSec: 0.08, freqStart: 659.25, wave: 'triangle', gain: 0.42 },
+      { startSec: 0.07, durationSec: 0.11, freqStart: 987.77, wave: 'sine', gain: 0.45 },
+    ]),
+  );
+
+  // ===== BGM ループ音源 =====
+
+  // Title BGM: 優しいオルゴールマーチ (C major, BPM 116, 16拍ループ)
+  soundManager.registerBuffer(
+    'bgm-title',
+    'bgm',
+    buildMelodyLoopWav(
+      116,
+      16,
+      [
+        // [拍オフセット, 長さ(拍), MIDIノート]
+        [0, 1, 72],
+        [1, 1, 76],
+        [2, 1.5, 79],
+        [3.5, 0.5, 76],
+        [4, 1, 77],
+        [5, 1, 74],
+        [6, 2, 72],
+        [8, 1, 76],
+        [9, 1, 79],
+        [10, 1.5, 81],
+        [11.5, 0.5, 79],
+        [12, 1, 77],
+        [13, 1, 74],
+        [14, 2, 79],
+      ],
+      [
+        [0, 2, 60],
+        [2, 2, 64],
+        [4, 2, 65],
+        [6, 2, 60],
+        [8, 2, 64],
+        [10, 2, 57],
+        [12, 2, 62],
+        [14, 2, 55],
+      ],
+      'sine',
+    ),
+  );
+
+  // Stage 1 (Pastel Sky) BGM: 軽快でポップなパステル冒険ループ (F major, BPM 136, 16拍)
+  soundManager.registerBuffer(
+    'bgm-pastel-sky',
+    'bgm',
+    buildMelodyLoopWav(
+      136,
+      16,
+      [
+        [0, 0.75, 77],
+        [1, 0.75, 81],
+        [2, 1, 84],
+        [3, 0.75, 81],
+        [4, 1, 82],
+        [5, 0.75, 79],
+        [6, 1.75, 77],
+        [8, 0.75, 79],
+        [9, 0.75, 82],
+        [10, 1, 86],
+        [11, 0.75, 84],
+        [12, 1, 81],
+        [13, 1, 79],
+        [14, 1.75, 77],
+      ],
+      [
+        [0, 1, 53],
+        [1, 1, 60],
+        [2, 1, 57],
+        [3, 1, 60],
+        [4, 1, 58],
+        [5, 1, 62],
+        [6, 1, 53],
+        [7, 1, 60],
+        [8, 1, 55],
+        [9, 1, 62],
+        [10, 1, 58],
+        [11, 1, 62],
+        [12, 1, 60],
+        [13, 1, 55],
+        [14, 2, 53],
+      ],
+      'triangle',
+    ),
+  );
+
+  // Stage 2 (Dream Twilight) BGM: 星空トワイライトの幻想トイシンセループ (A minor / C major, BPM 126, 16拍)
+  soundManager.registerBuffer(
+    'bgm-dream-twilight',
+    'bgm',
+    buildMelodyLoopWav(
+      126,
+      16,
+      [
+        [0, 1, 76],
+        [1, 1, 79],
+        [2, 1.5, 81],
+        [3.5, 0.5, 83],
+        [4, 1, 84],
+        [5, 1, 81],
+        [6, 1.8, 79],
+        [8, 1, 77],
+        [9, 1, 81],
+        [10, 1.5, 79],
+        [11.5, 0.5, 76],
+        [12, 1, 74],
+        [13, 1, 76],
+        [14, 1.8, 72],
+      ],
+      [
+        [0, 2, 57],
+        [2, 2, 64],
+        [4, 2, 60],
+        [6, 2, 55],
+        [8, 2, 53],
+        [10, 2, 60],
+        [12, 2, 50],
+        [14, 2, 55],
+      ],
+      'sine',
+    ),
+  );
+
+  // Result BGM: 明るく祝福感のあるクリアジングルループ (G major, BPM 132, 16拍)
+  soundManager.registerBuffer(
+    'bgm-result',
+    'bgm',
+    buildMelodyLoopWav(
+      132,
+      16,
+      [
+        [0, 1, 79],
+        [1, 1, 83],
+        [2, 1, 86],
+        [3, 1, 83],
+        [4, 1.5, 84],
+        [5.5, 0.5, 83],
+        [6, 1.8, 81],
+        [8, 1, 79],
+        [9, 1, 81],
+        [10, 1, 83],
+        [11, 1, 86],
+        [12, 1.5, 88],
+        [13.5, 0.5, 84],
+        [14, 1.8, 86],
+      ],
+      [
+        [0, 2, 55],
+        [2, 2, 59],
+        [4, 2, 60],
+        [6, 2, 62],
+        [8, 2, 55],
+        [10, 2, 59],
+        [12, 2, 60],
+        [14, 2, 62],
+      ],
+      'triangle',
+    ),
+  );
+}
+
+function midiToFreq(midi: number): number {
+  return 440 * Math.pow(2, (midi - 69) / 12);
+}
+
+function buildMelodyLoopWav(
+  bpm: number,
+  totalBeats: number,
+  melody: readonly (readonly [number, number, number])[],
+  bass: readonly (readonly [number, number, number])[],
+  melodyWave: WaveShape,
+): ArrayBuffer {
+  const secPerBeat = 60 / bpm;
+  const totalSec = totalBeats * secPerBeat;
+  const notes: ToneNote[] = [];
+
+  for (const [beatStart, beatDur, midi] of melody) {
+    const freq = midiToFreq(midi);
+    notes.push({
+      startSec: beatStart * secPerBeat,
+      durationSec: beatDur * secPerBeat,
+      freqStart: freq,
+      wave: melodyWave,
+      gain: 0.28,
+      attackSec: 0.015,
+    });
+    // オルゴール風の高音倍音きらめきを薄く重ねる
+    notes.push({
+      startSec: beatStart * secPerBeat,
+      durationSec: Math.min(0.22, beatDur * secPerBeat * 0.6),
+      freqStart: freq * 2,
+      wave: 'sine',
+      gain: 0.08,
+      attackSec: 0.008,
+    });
+  }
+
+  for (const [beatStart, beatDur, midi] of bass) {
+    notes.push({
+      startSec: beatStart * secPerBeat,
+      durationSec: beatDur * secPerBeat * 0.92,
+      freqStart: midiToFreq(midi),
+      wave: 'triangle',
+      gain: 0.22,
+      attackSec: 0.02,
+    });
+  }
+
+  return synthesizeWav(totalSec, notes);
+}
+
+/**
+ * 指定されたノート配列を 16-bit モノラル PCM RIFF WAV の ArrayBuffer へレンダリングする。
+ */
+export function synthesizeWav(
+  totalDurationSec: number,
+  notes: readonly ToneNote[],
+): ArrayBuffer {
+  const numSamples = Math.max(64, Math.floor(totalDurationSec * SAMPLE_RATE));
+  const mix = new Float32Array(numSamples);
+
+  // 決定論的な簡易ノイズシード
+  let noiseSeed = 0x12345678;
+
+  for (const note of notes) {
+    const startIdx = Math.max(0, Math.floor(note.startSec * SAMPLE_RATE));
+    const lenSamples = Math.max(1, Math.floor(note.durationSec * SAMPLE_RATE));
+    const endIdx = Math.min(numSamples, startIdx + lenSamples);
+
+    const f0 = note.freqStart;
+    const f1 = note.freqEnd ?? f0;
+    const gain = note.gain ?? 0.5;
+    const wave = note.wave ?? 'sine';
+    const attackSamples = Math.max(
+      1,
+      Math.floor((note.attackSec ?? 0.008) * SAMPLE_RATE),
+    );
+
+    let phase = 0;
+
+    for (let i = startIdx; i < endIdx; i++) {
+      const localIdx = i - startIdx;
+      const progress = localIdx / lenSamples;
+      const freq = f0 + (f1 - f0) * progress;
+
+      phase += (Math.PI * 2 * freq) / SAMPLE_RATE;
+
+      let sample = 0;
+      if (wave === 'sine') {
+        sample = Math.sin(phase);
+      } else if (wave === 'triangle') {
+        const norm = (phase / (Math.PI * 2)) % 1;
+        sample = 4 * Math.abs(norm - 0.5) - 1;
+      } else if (wave === 'softSquare') {
+        sample = Math.tanh(Math.sin(phase) * 2.2);
+      } else {
+        noiseSeed ^= noiseSeed << 13;
+        noiseSeed ^= noiseSeed >>> 17;
+        noiseSeed ^= noiseSeed << 5;
+        sample = ((noiseSeed & 0xffff) / 32768 - 1) * (1 - progress * 0.4);
+      }
+
+      // クリックノイズを防ぐ滑らかなアタック＆ディケイ包絡線
+      const attackEnv = Math.min(1, localIdx / attackSamples);
+      const releaseEnv = Math.pow(1 - progress, 1.35);
+      mix[i]! += sample * gain * attackEnv * releaseEnv;
+    }
+  }
+
+  // WAV ヘッダ (44 bytes) + 16-bit PCM データ生成
+  const dataByteLen = numSamples * 2;
+  const buffer = new ArrayBuffer(44 + dataByteLen);
+  const view = new DataView(buffer);
+
+  writeAscii(view, 0, 'RIFF');
+  view.setUint32(4, 36 + dataByteLen, true);
+  writeAscii(view, 8, 'WAVE');
+  writeAscii(view, 12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format = 1
+  view.setUint16(22, 1, true); // Mono = 1 channel
+  view.setUint32(24, SAMPLE_RATE, true);
+  view.setUint32(28, SAMPLE_RATE * 2, true); // byte rate
+  view.setUint16(32, 2, true); // block align
+  view.setUint16(34, 16, true); // bits per sample
+  writeAscii(view, 36, 'data');
+  view.setUint32(40, dataByteLen, true);
+
+  for (let i = 0; i < numSamples; i++) {
+    const clamped = Math.max(-1, Math.min(1, mix[i]!));
+    const int16 = clamped < 0 ? Math.round(clamped * 32768) : Math.round(clamped * 32767);
+    view.setInt16(44 + i * 2, int16, true);
+  }
+
+  return buffer;
+}
+
+function writeAscii(view: DataView, offset: number, text: string): void {
+  for (let i = 0; i < text.length; i++) {
+    view.setUint8(offset + i, text.charCodeAt(i));
+  }
+}

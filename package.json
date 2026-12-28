@@ -12,6 +12,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@pixi/sound": "^6.2.0",
     "pixi.js": "^8.8.1"
   },
   "devDependencies": {

@@ -1,5 +1,6 @@
 import { Game } from './engine/core/Game';
 import { loadPlayerTextures } from './game/assets/playerAssets';
+import { registerDefaultGameSounds } from './game/audio/gameSounds';
 import {
   DEFAULT_KEY_BINDINGS,
   SCREEN_HEIGHT,
@@ -21,8 +22,9 @@ async function bootstrap(): Promise<void> {
     bindings: DEFAULT_KEY_BINDINGS,
   });
 
-  // PixiJS v8 レンダラー初期化後にキャラクタースプライトをプリロードしてタイトルシーン開始
+  // PixiJS v8 レンダラー初期化後にサウンドとキャラクタースプライトを準備してタイトルシーン開始
   await game.init();
+  registerDefaultGameSounds(game.sound);
   await loadPlayerTextures();
   game.scenes.changeScene(new TitleScene(game));
 }

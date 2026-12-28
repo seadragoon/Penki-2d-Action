@@ -33,4 +33,32 @@ describe('Camera2D', () => {
     expect(world.position.x).toBeCloseTo(-cam.x);
     expect(world.position.y).toBeCloseTo(-cam.y);
   });
+
+  it('shake で論理座標を汚さずに描画オフセットを揺らし、時間経過で減衰停止する', () => {
+    const cam = new Camera2D(1280, 720);
+    cam.setWorldBounds(3000, 1000);
+    cam.snapTo(1000, 500);
+
+    const baseCamX = cam.x;
+    const baseCamY = cam.y;
+
+    cam.shake(8, 0.2);
+    expect(cam.isShaking).toBe(true);
+
+    cam.updateShake(0.03);
+    expect(cam.x).toBe(baseCamX);
+    expect(cam.y).toBe(baseCamY);
+    expect(Math.hypot(cam.shakeOffsetX, cam.shakeOffsetY)).toBeGreaterThan(0);
+
+    const world = new Container();
+    cam.applyTo(world);
+    expect(world.position.x).toBeCloseTo(-baseCamX + cam.shakeOffsetX);
+    expect(world.position.y).toBeCloseTo(-baseCamY + cam.shakeOffsetY);
+
+    // 持続時間を超えるとシェイクが完全停止しオフセット 0 に戻る
+    cam.updateShake(0.25);
+    expect(cam.isShaking).toBe(false);
+    expect(cam.shakeOffsetX).toBe(0);
+    expect(cam.shakeOffsetY).toBe(0);
+  });
 });

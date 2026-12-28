@@ -15,6 +15,7 @@ export const DEFAULT_KEY_BINDINGS: Record<string, string[]> = {
   back: ['Escape'],
   reset: ['KeyR'],
   nextStage: ['KeyN'],
+  toggleMute: ['KeyM'],
   toggleDebug: ['F2'],
   // 将来の条件付き特殊攻撃2ボタン用の予約アクション名（キーボード初期割り当て）
   special1: ['KeyC', 'KeyK'],
