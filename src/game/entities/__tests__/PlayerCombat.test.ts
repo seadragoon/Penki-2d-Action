@@ -155,4 +155,44 @@ describe('Player 戦闘ロジック（Hurtbox分離・羽スイング攻撃・�
     player.setSpecialSlotUnlocked('special1', true);
     expect(player.isAttackSlotUnlocked('special1')).toBe(true);
   });
+
+  it('落下中に敵を上から踏むと canStompTarget が成立し、bounceFromStomp でボタン非押下でも一定の高さだけ小ジャンプする', () => {
+    const { player, input: inp } = setup();
+    const floor: Rect = { x: 0, y: 500, width: 1000, height: 100 };
+
+    // 敵のHurtbox（y: 468 ~ 498）の少し上からプレイヤーを自然落下させる
+    const enemyHurtRect: Rect = { x: 202, y: 468, width: 32, height: 30 };
+    player.spawnAt(200, 468 - player.height - 8);
+
+    // 落下して敵の上部に足元が重なるまでフレームを進める
+    let stomped = false;
+    for (let i = 0; i < 10; i++) {
+      player.fixedUpdate(DT, inp, [floor]);
+      inp.endFrame();
+      if (player.canStompTarget(enemyHurtRect)) {
+        stomped = true;
+        break;
+      }
+    }
+    expect(stomped).toBe(true);
+
+    // 踏みつけ小ジャンプを発動（敵上端にスナップ）
+    player.bounceFromStomp(enemyHurtRect.y);
+    expect(player.y + player.height).toBe(enemyHurtRect.y);
+    expect(player.vy).toBe(PLAYER_CONFIG.stompBounceVelocity);
+    // 通常ジャンプより控えめな小ジャンプ初速であること
+    expect(Math.abs(player.vy)).toBeLessThan(Math.abs(PLAYER_CONFIG.jumpVelocity));
+    expect(player.state).toBe('jump');
+
+    // ジャンプボタンを押していなくても次フレームで可変ジャンプ減衰（jumpCut）がかからないこと
+    player.fixedUpdate(DT, inp, [floor]);
+    inp.endFrame();
+    const expectedVyAfterGravity = PLAYER_CONFIG.stompBounceVelocity + PLAYER_CONFIG.gravity * DT;
+    expect(player.vy).toBeCloseTo(expectedVyAfterGravity, 1);
+
+    // 横から地上接触した場合や上昇中は canStompTarget が false になること
+    player.spawnAt(170, 500 - player.height);
+    stepFrames(player, inp, 2, [floor]);
+    expect(player.canStompTarget(enemyHurtRect)).toBe(false);
+  });
 });

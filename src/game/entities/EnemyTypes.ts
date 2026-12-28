@@ -1,0 +1,343 @@
+import { moveAndSlideAABB, type Rect } from '../../engine/physics/AABB';
+import { ENEMY_CONFIG } from '../config/constants';
+import { approachValue, Enemy, hasFloorAhead, type EnemyKind } from './Enemy';
+import {
+  FlyerEnemyVisual,
+  JumperEnemyVisual,
+  PatrolEnemyVisual,
+  type IEnemyVisual,
+} from './EnemyVisual';
+
+/** ステージデータやテストから敵を生成するための共通スポーン設定 */
+export interface EnemySpawnData {
+  /** 敵の行動タイプ ('patrol': 往復パトロール, 'jumper': ジャンプ, 'flyer': サイン波飛行) */
+  kind: EnemyKind;
+  /** スポーンAABB左上X座標 (px) */
+  x: number;
+  /** スポーンAABB左上Y座標 (px) */
+  y: number;
+  /** 初期の向き (1: 右, -1: 左。省略時は -1) */
+  initialFacing?: 1 | -1;
+  /** 最大HPの上書き（省略時は各タイプの既定HP） */
+  maxHp?: number;
+  /** 水平方向の往復範囲（スポーン位置からの片道px距離） */
+  patrolRange?: number;
+  /** 移動速度の上書き (px/s) */
+  speed?: number;
+  /** 崖端で折り返すか（地上型のみ、既定 true） */
+  detectLedge?: boolean;
+  /** ジャンプ間隔の上書き (秒, jumper用) */
+  jumpInterval?: number;
+  /** ジャンプ初速の上書き (px/s, 上向き負, jumper用) */
+  jumpVelocity?: number;
+  /** サイン波の上下振幅の上書き (px, flyer用) */
+  waveAmplitude?: number;
+  /** サイン波の角速度の上書き (rad/s, flyer用) */
+  waveAngularSpeed?: number;
+  /** サイン波の初期位相 (rad, flyer用) */
+  initialPhase?: number;
+}
+
+/**
+ * 1. 往復パトロール型エネミー（PatrolEnemy）
+ * - 足場の上を一定速度で左右に往復する
+ * - 壁への衝突、足場の崖端（detectLedge=true時）、または patrolRange 到達時に反転する
+ */
+export class PatrolEnemy extends Enemy {
+  private readonly moveSpeed: number;
+  private readonly patrolRange?: number;
+  private readonly detectLedge: boolean;
+
+  constructor(
+    entityId: string,
+    data: Omit<EnemySpawnData, 'kind'> & { visual?: IEnemyVisual },
+  ) {
+    super({
+      entityId,
+      kind: 'patrol',
+      x: data.x,
+      y: data.y,
+      width: ENEMY_CONFIG.patrol.width,
+      height: ENEMY_CONFIG.patrol.height,
+      maxHp: data.maxHp ?? ENEMY_CONFIG.patrol.hp,
+      initialFacing: data.initialFacing ?? -1,
+      visual: data.visual ?? new PatrolEnemyVisual(),
+    });
+
+    this.moveSpeed = data.speed ?? ENEMY_CONFIG.patrol.moveSpeed;
+    this.patrolRange = data.patrolRange;
+    this.detectLedge = data.detectLedge ?? true;
+  }
+
+  protected updateBehavior(
+    dt: number,
+    solids: readonly Rect[],
+    oneWayPlatforms: readonly Rect[],
+  ): void {
+    if (this.isHurtStunned) {
+      this.vx = approachValue(this.vx, 0, 750 * dt);
+    } else {
+      // 1. 往復距離上限による折り返し
+      if (this.patrolRange !== undefined && this.patrolRange > 0) {
+        if (this.facing === 1 && this.x >= this.spawnX + this.patrolRange) {
+          this.facing = -1;
+        } else if (this.facing === -1 && this.x <= this.spawnX - this.patrolRange) {
+          this.facing = 1;
+        }
+      }
+
+      // 2. 接地中の崖端センサーによる折り返し
+      if (
+        this.grounded &&
+        this.detectLedge &&
+        !hasFloorAhead(this.bounds, this.facing, solids, oneWayPlatforms)
+      ) {
+        this.facing = this.facing === 1 ? -1 : 1;
+      }
+
+      this.vx = this.facing * this.moveSpeed;
+    }
+
+    // 3. 重力と地形衝突解決
+    this.vy = Math.min(
+      this.vy + ENEMY_CONFIG.gravity * dt,
+      ENEMY_CONFIG.maxFallSpeed,
+    );
+
+    const result = moveAndSlideAABB(this.bounds, this.vx, this.vy, dt, solids, {
+      oneWayPlatforms,
+    });
+
+    this.x = result.x;
+    this.y = result.y;
+    this.vx = result.vx;
+    this.vy = result.vy;
+    this.grounded = result.grounded;
+
+    // 4. 壁衝突による折り返し
+    if (result.hitWallRight) {
+      this.facing = -1;
+    } else if (result.hitWallLeft) {
+      this.facing = 1;
+    }
+  }
+}
+
+/**
+ * 2. ジャンプ型エネミー（JumperEnemy）
+ * - 地上で一定間隔待機し、ジャンプ直前にしゃがみ予備動作を見せてから前方斜め上（または真上）へ跳躍する
+ * - 壁衝突・崖端・往復範囲を超えた場合は反対向きへ折り返して跳ねる
+ */
+export class JumperEnemy extends Enemy {
+  private readonly jumpInterval: number;
+  private readonly telegraphDuration: number;
+  private readonly jumpVelocity: number;
+  private readonly horizontalJumpSpeed: number;
+  private readonly patrolRange?: number;
+  private readonly detectLedge: boolean;
+
+  private waitTimer = 0;
+
+  constructor(
+    entityId: string,
+    data: Omit<EnemySpawnData, 'kind'> & { visual?: IEnemyVisual },
+  ) {
+    super({
+      entityId,
+      kind: 'jumper',
+      x: data.x,
+      y: data.y,
+      width: ENEMY_CONFIG.jumper.width,
+      height: ENEMY_CONFIG.jumper.height,
+      maxHp: data.maxHp ?? ENEMY_CONFIG.jumper.hp,
+      initialFacing: data.initialFacing ?? -1,
+      visual: data.visual ?? new JumperEnemyVisual(),
+    });
+
+    this.jumpInterval = data.jumpInterval ?? ENEMY_CONFIG.jumper.jumpInterval;
+    this.telegraphDuration = Math.min(
+      this.jumpInterval,
+      ENEMY_CONFIG.jumper.telegraphDuration,
+    );
+    this.jumpVelocity = data.jumpVelocity ?? ENEMY_CONFIG.jumper.jumpVelocity;
+    this.horizontalJumpSpeed =
+      data.speed ?? ENEMY_CONFIG.jumper.horizontalJumpSpeed;
+    this.patrolRange = data.patrolRange;
+    this.detectLedge = data.detectLedge ?? true;
+  }
+
+  protected override onReset(): void {
+    this.waitTimer = 0;
+  }
+
+  protected override getVisualActionParam(): number {
+    if (!this.grounded || this.isHurtStunned) return 0;
+    const telegraphStart = Math.max(0, this.jumpInterval - this.telegraphDuration);
+    if (this.waitTimer <= telegraphStart || this.telegraphDuration <= 0) {
+      return 0;
+    }
+    return Math.min(1, (this.waitTimer - telegraphStart) / this.telegraphDuration);
+  }
+
+  protected updateBehavior(
+    dt: number,
+    solids: readonly Rect[],
+    oneWayPlatforms: readonly Rect[],
+  ): void {
+    if (this.grounded) {
+      if (this.isHurtStunned) {
+        this.vx = approachValue(this.vx, 0, 900 * dt);
+      } else {
+        this.vx = 0;
+        this.waitTimer += dt;
+
+        if (this.waitTimer >= this.jumpInterval) {
+          this.waitTimer = 0;
+
+          // 往復範囲または崖端に達していたら反対方向へ跳ぶ
+          if (this.patrolRange !== undefined && this.patrolRange > 0) {
+            if (this.facing === 1 && this.x >= this.spawnX + this.patrolRange) {
+              this.facing = -1;
+            } else if (this.facing === -1 && this.x <= this.spawnX - this.patrolRange) {
+              this.facing = 1;
+            }
+          }
+
+          if (
+            this.horizontalJumpSpeed > 0 &&
+            this.detectLedge &&
+            !hasFloorAhead(this.bounds, this.facing, solids, oneWayPlatforms, 18, 12)
+          ) {
+            this.facing = this.facing === 1 ? -1 : 1;
+          }
+
+          this.vy = this.jumpVelocity;
+          this.vx = this.facing * this.horizontalJumpSpeed;
+          this.grounded = false;
+        }
+      }
+    }
+
+    this.vy = Math.min(
+      this.vy + ENEMY_CONFIG.gravity * dt,
+      ENEMY_CONFIG.maxFallSpeed,
+    );
+
+    const result = moveAndSlideAABB(this.bounds, this.vx, this.vy, dt, solids, {
+      oneWayPlatforms,
+    });
+
+    this.x = result.x;
+    this.y = result.y;
+    this.vx = result.vx;
+    this.vy = result.vy;
+    this.grounded = result.grounded;
+
+    if (result.hitWallRight) {
+      this.facing = -1;
+    } else if (result.hitWallLeft) {
+      this.facing = 1;
+    }
+  }
+}
+
+/**
+ * 3. 飛行・サイン波型エネミー（FlyerEnemy）
+ * - 重力の影響を受けず、空中で水平往復しながらサイン波（正弦波）軌道で上下にふわふわ移動する
+ * - ソリッド壁に当たった場合または patrolRange 到達時に水平方向を折り返す
+ */
+export class FlyerEnemy extends Enemy {
+  private readonly horizontalSpeed: number;
+  private readonly patrolRange: number;
+  private readonly waveAmplitude: number;
+  private readonly waveAngularSpeed: number;
+  private readonly initialPhase: number;
+
+  private waveTime = 0;
+
+  constructor(
+    entityId: string,
+    data: Omit<EnemySpawnData, 'kind'> & { visual?: IEnemyVisual },
+  ) {
+    super({
+      entityId,
+      kind: 'flyer',
+      x: data.x,
+      y: data.y,
+      width: ENEMY_CONFIG.flyer.width,
+      height: ENEMY_CONFIG.flyer.height,
+      maxHp: data.maxHp ?? ENEMY_CONFIG.flyer.hp,
+      initialFacing: data.initialFacing ?? -1,
+      visual: data.visual ?? new FlyerEnemyVisual(),
+    });
+
+    this.horizontalSpeed = data.speed ?? ENEMY_CONFIG.flyer.horizontalSpeed;
+    this.patrolRange = data.patrolRange ?? ENEMY_CONFIG.flyer.defaultPatrolRange;
+    this.waveAmplitude = data.waveAmplitude ?? ENEMY_CONFIG.flyer.waveAmplitude;
+    this.waveAngularSpeed =
+      data.waveAngularSpeed ?? ENEMY_CONFIG.flyer.waveAngularSpeed;
+    this.initialPhase = data.initialPhase ?? 0;
+  }
+
+  protected override onReset(): void {
+    this.waveTime = 0;
+  }
+
+  protected override onDamaged(knockbackDir: -1 | 1): void {
+    // 飛行型は基準高度（spawnY）を維持するため水平ノックバックのみ付与
+    this.vx = knockbackDir * ENEMY_CONFIG.knockbackSpeedX * 0.75;
+  }
+
+  protected updateBehavior(dt: number, solids: readonly Rect[]): void {
+    this.waveTime += dt * this.waveAngularSpeed;
+
+    if (this.isHurtStunned) {
+      this.vx = approachValue(this.vx, 0, 650 * dt);
+    } else {
+      if (this.patrolRange > 0) {
+        if (this.facing === 1 && this.x >= this.spawnX + this.patrolRange) {
+          this.facing = -1;
+        } else if (this.facing === -1 && this.x <= this.spawnX - this.patrolRange) {
+          this.facing = 1;
+        }
+      }
+      this.vx = this.facing * this.horizontalSpeed;
+    }
+
+    // サイン波による目標Y座標から今フレームのY速度を算出
+    const targetY =
+      this.spawnY +
+      Math.sin(this.waveTime + this.initialPhase) * this.waveAmplitude;
+    this.vy = dt > 0 ? (targetY - this.y) / dt : 0;
+
+    const result = moveAndSlideAABB(this.bounds, this.vx, this.vy, dt, solids);
+
+    this.x = result.x;
+    this.y = result.y;
+    this.vx = result.vx;
+    this.vy = result.vy;
+    this.grounded = false;
+
+    if (result.hitWallRight) {
+      this.facing = -1;
+    } else if (result.hitWallLeft) {
+      this.facing = 1;
+    }
+  }
+}
+
+/** EnemySpawnData から対応する Enemy サブクラスインスタンスを生成するファクトリ */
+export function createEnemy(
+  entityId: string,
+  data: EnemySpawnData,
+  visual?: IEnemyVisual,
+): Enemy {
+  switch (data.kind) {
+    case 'patrol':
+      return new PatrolEnemy(entityId, { ...data, visual });
+    case 'jumper':
+      return new JumperEnemy(entityId, { ...data, visual });
+    case 'flyer':
+      return new FlyerEnemy(entityId, { ...data, visual });
+  }
+}

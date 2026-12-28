@@ -1,7 +1,7 @@
 import { Container } from 'pixi.js';
 import { StateMachine } from '../../engine/fsm/StateMachine';
 import type { InputManager } from '../../engine/input/InputManager';
-import { moveAndSlideAABB, type Rect } from '../../engine/physics/AABB';
+import { intersectsAABB, moveAndSlideAABB, type Rect } from '../../engine/physics/AABB';
 import { createHitbox, type Hitbox, type Hurtbox } from '../../engine/physics/Combat';
 import { getPlayerTextures } from '../assets/playerAssets';
 import { PLAYER_CONFIG } from '../config/constants';
@@ -63,11 +63,12 @@ export class Player {
   public moveAxis = 0;
   public isJumpHeld = false;
 
-  /** ジャンプ・床すり抜け補助タイマー */
+  /** ジャンプ・床すり抜け・踏みつけ判定補助 */
   private coyoteTimer = 0;
   private jumpBufferTimer = 0;
   private oneWayDropTimer = 0;
   private jumpCutApplied = false;
+  private prevBottom = 0;
 
   /** 被弾ノックバック＆無敵時間タイマー */
   private hurtStunTimer = 0;
@@ -167,6 +168,7 @@ export class Player {
     this.jumpBufferTimer = 0;
     this.oneWayDropTimer = 0;
     this.jumpCutApplied = false;
+    this.prevBottom = y + this.height;
     this.hurtStunTimer = 0;
     this.invincibleTimer = 0;
     this.attackCooldownTimer = 0;
@@ -214,6 +216,71 @@ export class Player {
     return [this.currentAttackHitbox];
   }
 
+  /** 足元の踏みつけ攻撃センサー矩形を返す */
+  public get stompHitboxRect(): Rect {
+    const insetX = PLAYER_CONFIG.stompFootInsetX;
+    const footH = Math.min(this.height, PLAYER_CONFIG.stompFootHeight);
+    return {
+      x: this.x + insetX,
+      y: this.y + this.height - footH,
+      width: Math.max(6, this.width - insetX * 2),
+      height: footH,
+    };
+  }
+
+  /** 現在プレイヤーが敵を踏みつけ可能な落下状態か */
+  public canStomp(): boolean {
+    return this.hp > 0 && !this.isHurtStunned && this.vy > 0;
+  }
+
+  /**
+   * 指定された敵の被弾矩形（Hurtbox）を上から踏みつけたか判定する。
+   * 落下中（vy > 0）に足元センサーが重なり、かつ前フレームの足元が敵の上半身より上から進入した場合に成立する。
+   */
+  public canStompTarget(targetRect: Rect): boolean {
+    if (!this.canStomp()) return false;
+    if (!intersectsAABB(this.stompHitboxRect, targetRect)) return false;
+
+    const maxAllowedPrevBottom =
+      targetRect.y +
+      Math.max(PLAYER_CONFIG.stompTopTolerance, targetRect.height * 0.55);
+    const targetCenterY = targetRect.y + targetRect.height * 0.5;
+
+    return this.prevBottom <= maxAllowedPrevBottom && this.centerY < targetCenterY;
+  }
+
+  /**
+   * 敵を踏みつけた直後の小ジャンプ（ミニバウンド）を発動する。
+   * ジャンプボタンを押しっぱなしにしていなくても一定の高さで気持ちよく跳ねるよう jumpCutApplied を有効化する。
+   */
+  public bounceFromStomp(snapBottomY?: number): void {
+    if (snapBottomY !== undefined) {
+      this.y = snapBottomY - this.height;
+    }
+
+    this.fsm.changeState('jump', true);
+    this.vy = PLAYER_CONFIG.stompBounceVelocity;
+    this.jumpCutApplied = true;
+    this.oneWayDropTimer = 0;
+    this.prevBottom = this.y + this.height;
+
+    this.visual.update(
+      {
+        facing: this.facing,
+        vx: this.vx,
+        vy: this.vy,
+        grounded: false,
+        state: this.state,
+        attackProgress: this.getAttackVisualProgress(),
+        attackFacing: this.attackFacing,
+        invincible: this.isInvincible,
+        invincibleTimer: this.invincibleTimer,
+      },
+      0,
+    );
+    this.syncContainerPosition();
+  }
+
   /** 将来の特殊攻撃スロットを条件達成時に解放／ロック制御する */
   public setSpecialSlotUnlocked(slot: Exclude<AttackSlotId, 'normal'>, unlocked: boolean): void {
     if (unlocked) {
@@ -248,6 +315,7 @@ export class Player {
     solids: readonly Rect[],
     oneWayPlatforms: readonly Rect[] = [],
   ): void {
+    this.prevBottom = this.y + this.height;
     this.moveAxis = input.getAxis('left', 'right');
     this.isJumpHeld = input.isDown('jump');
 

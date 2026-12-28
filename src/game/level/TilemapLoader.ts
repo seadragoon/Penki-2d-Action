@@ -1,4 +1,6 @@
-import { PLAYER_CONFIG } from '../config/constants';
+import { ENEMY_CONFIG, PLAYER_CONFIG } from '../config/constants';
+import type { EnemyKind } from '../entities/Enemy';
+import type { EnemySpawnData } from '../entities/EnemyTypes';
 import type {
   PlatformData,
   PlatformKind,
@@ -32,6 +34,9 @@ const THEME_DEFAULT_SKY_COLOR: Record<StageThemeId, number> = {
  * - `-` : すり抜け床 (`bridge`, `oneWay: true`)
  * - `P` : プレイヤースポーン地点
  * - `G` : ゴール地点
+ * - `W` : 往復パトロール型の敵 (`patrol`)
+ * - `J` : ジャンプ型の敵 (`jumper`)
+ * - `F` : サイン波飛行型の敵 (`flyer`)
  *
  * デフォルト数値タイルID（Tiled Map Editor 等の数値レイヤー互換）:
  * - `0` : 空白
@@ -39,6 +44,9 @@ const THEME_DEFAULT_SKY_COLOR: Record<StageThemeId, number> = {
  * - `2` : `ice`
  * - `3` : `stone`
  * - `4` : `bridge` (one-way)
+ * - `5` : 敵 `patrol`
+ * - `6` : 敵 `jumper`
+ * - `7` : 敵 `flyer`
  * - `8` : プレイヤースポーン地点
  * - `9` : ゴール地点
  */
@@ -64,6 +72,8 @@ export interface TilemapStageJson {
   /** マーカーを使わず座標を直接上書きしたい場合のオプション */
   spawnOverride?: { x: number; y: number };
   goalOverride?: { x: number; y: number; width?: number; height?: number };
+  /** 座標や個別パラメータを直接指定して追加する敵スポーン定義 */
+  enemies?: readonly EnemySpawnData[];
 }
 
 export type TileCellSemantics =
@@ -71,6 +81,7 @@ export type TileCellSemantics =
   | { type: 'platform'; kind: PlatformKind; oneWay?: boolean }
   | { type: 'spawn' }
   | { type: 'goal' }
+  | { type: 'enemy'; kind: EnemyKind }
   | { type: 'marker'; symbol: string };
 
 const DEFAULT_CHAR_LEGEND: Record<string, TileCellSemantics> = {
@@ -82,6 +93,9 @@ const DEFAULT_CHAR_LEGEND: Record<string, TileCellSemantics> = {
   '-': { type: 'platform', kind: 'bridge', oneWay: true },
   P: { type: 'spawn' },
   G: { type: 'goal' },
+  W: { type: 'enemy', kind: 'patrol' },
+  J: { type: 'enemy', kind: 'jumper' },
+  F: { type: 'enemy', kind: 'flyer' },
 };
 
 const DEFAULT_NUMBER_LEGEND: Record<number, TileCellSemantics> = {
@@ -90,6 +104,9 @@ const DEFAULT_NUMBER_LEGEND: Record<number, TileCellSemantics> = {
   2: { type: 'platform', kind: 'ice', oneWay: false },
   3: { type: 'platform', kind: 'stone', oneWay: false },
   4: { type: 'platform', kind: 'bridge', oneWay: true },
+  5: { type: 'enemy', kind: 'patrol' },
+  6: { type: 'enemy', kind: 'jumper' },
+  7: { type: 'enemy', kind: 'flyer' },
   8: { type: 'spawn' },
   9: { type: 'goal' },
 };
@@ -126,8 +143,9 @@ export function parseTilemapStage(raw: TilemapStageJson): StageData {
       : null;
 
   const markers: StageMarker[] = [];
+  const enemies: EnemySpawnData[] = [];
 
-  // 1. スポーン・ゴール・拡張マーカーの抽出
+  // 1. スポーン・ゴール・敵・拡張マーカーの抽出
   for (let r = 0; r < rows; r++) {
     const rowCells = matrix[r]!;
     for (let c = 0; c < cols; c++) {
@@ -144,6 +162,8 @@ export function parseTilemapStage(raw: TilemapStageJson): StageData {
           width: DEFAULT_GOAL_WIDTH,
           height: DEFAULT_GOAL_HEIGHT,
         };
+      } else if (cell.type === 'enemy') {
+        enemies.push(createEnemySpawnFromCell(cell.kind, c, r, tileSize));
       } else if (cell.type === 'marker') {
         markers.push({
           symbol: cell.symbol,
@@ -153,6 +173,12 @@ export function parseTilemapStage(raw: TilemapStageJson): StageData {
           y: r * tileSize,
         });
       }
+    }
+  }
+
+  if (raw.enemies && raw.enemies.length > 0) {
+    for (const extraEnemy of raw.enemies) {
+      enemies.push({ ...extraEnemy });
     }
   }
 
@@ -177,7 +203,32 @@ export function parseTilemapStage(raw: TilemapStageJson): StageData {
     spawn: spawnPos,
     goal: goalRect,
     platforms,
+    enemies,
     markers,
+  };
+}
+
+/** タイル座標 (col, row) と敵タイプから初期配置座標を算出する */
+function createEnemySpawnFromCell(
+  kind: EnemyKind,
+  col: number,
+  row: number,
+  tileSize: number,
+): EnemySpawnData {
+  if (kind === 'flyer') {
+    const { width, height } = ENEMY_CONFIG.flyer;
+    return {
+      kind: 'flyer',
+      x: Math.round(col * tileSize + (tileSize - width) * 0.5),
+      y: Math.round(row * tileSize + (tileSize - height) * 0.5),
+    };
+  }
+
+  const size = kind === 'jumper' ? ENEMY_CONFIG.jumper : ENEMY_CONFIG.patrol;
+  return {
+    kind,
+    x: Math.round(col * tileSize + (tileSize - size.width) * 0.5),
+    y: (row + 1) * tileSize - size.height,
   };
 }
 

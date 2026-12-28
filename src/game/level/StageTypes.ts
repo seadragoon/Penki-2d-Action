@@ -1,4 +1,5 @@
 import type { Rect } from '../../engine/physics/AABB';
+import type { EnemySpawnData } from '../entities/EnemyTypes';
 
 /** 地形ブロックの見た目種別 */
 export type PlatformKind = 'ground' | 'ice' | 'stone' | 'bridge';
@@ -42,5 +43,6 @@ export interface StageData {
   spawn: { x: number; y: number };
   goal: Rect;
   platforms: PlatformData[];
+  enemies?: EnemySpawnData[];
   markers?: StageMarker[];
 }

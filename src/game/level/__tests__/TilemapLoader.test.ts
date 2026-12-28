@@ -99,6 +99,22 @@ describe('parseTilemapStage（タイルマップローダー）', () => {
     expect(fromTiled.platforms.some((p) => p.kind === 'ice' && p.width === 64)).toBe(true);
   });
 
+  it('敵タイル記号（W: patrol, J: jumper, F: flyer）から敵スポーン配列を抽出する', () => {
+    const stage = parseTilemapStage({
+      id: 'enemy-markers',
+      name: 'Enemy Markers',
+      tileSize: 40,
+      grid: [
+        '.....F....',
+        '.P..W..J.G',
+        '##########',
+      ],
+    });
+
+    expect(stage.enemies).toHaveLength(3);
+    expect(stage.enemies?.map((e) => e.kind)).toEqual(['flyer', 'patrol', 'jumper']);
+  });
+
   it('未知の記号を拡張マーカー（markers）として保持し、行長不一致やスポーン欠落時は例外を投げる', () => {
     const withMarkers = parseTilemapStage({
       id: 'markers',

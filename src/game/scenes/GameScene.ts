@@ -8,6 +8,9 @@ import {
   type Hitbox,
   type Hurtbox,
 } from '../../engine/physics/Combat';
+import { PLAYER_CONFIG } from '../config/constants';
+import type { Enemy } from '../entities/Enemy';
+import { createEnemy } from '../entities/EnemyTypes';
 import { Player } from '../entities/Player';
 import { isOneWayPlatform, type StageData } from '../level/StageTypes';
 import { STAGES } from '../level/stages';
@@ -37,6 +40,7 @@ export class GameScene extends Scene {
   private readonly camera: Camera2D;
 
   private readonly worldContainer = new Container();
+  private readonly enemyLayer = new Container();
   private readonly debugOverlay = new Graphics();
   private readonly uiContainer = new Container();
 
@@ -46,8 +50,10 @@ export class GameScene extends Scene {
   private oneWayPlatforms: Rect[] = [];
   private stageView: StageView | null = null;
   private readonly player = new Player();
+  private enemies: Enemy[] = [];
+  private readonly enemyById = new Map<string, Enemy>();
 
-  /** ステージ上の敵・ギミックが提供する Hitbox / Hurtbox（次ステップの敵・トゲ実装と直結） */
+  /** ステージ上の敵・ギミックが提供する Hitbox / Hurtbox */
   private stageHitboxes: Hitbox[] = [];
   private stageHurtboxes: Hurtbox[] = [];
 
@@ -175,6 +181,9 @@ export class GameScene extends Scene {
     // プレイヤー物理・ステート・攻撃更新
     this.player.fixedUpdate(dt, input, this.solidPlatforms, this.oneWayPlatforms);
 
+    // 敵キャラクター群の移動・AI更新
+    this.updateEnemies(dt);
+
     // Hitbox / Hurtbox の戦闘衝突解決
     this.resolveStageCombat();
 
@@ -207,8 +216,44 @@ export class GameScene extends Scene {
     this.camera.applyTo(this.worldContainer);
   }
 
-  /** プレイヤーとステージ上の敵・ギミック間の Hitbox / Hurtbox 衝突を一括解決する */
+  /** 敵キャラクター全員の更新と戦闘判定リストの同期を行う */
+  private updateEnemies(dt: number): void {
+    const context = {
+      playerCenterX: this.player.centerX,
+      playerCenterY: this.player.centerY,
+    };
+
+    for (const enemy of this.enemies) {
+      enemy.fixedUpdate(dt, this.solidPlatforms, this.oneWayPlatforms, context);
+      // 穴へ落下した敵は撃破扱いにする
+      if (enemy.isAlive && enemy.y > this.currentStage.height + 120) {
+        enemy.takeDamage(enemy.hp, 1);
+      }
+    }
+
+    this.syncEnemyCombatBoxes();
+  }
+
+  /** 生存中の敵からアクティブな Hitbox / Hurtbox を収集する */
+  private syncEnemyCombatBoxes(): void {
+    this.stageHitboxes = [];
+    this.stageHurtboxes = [];
+
+    for (const enemy of this.enemies) {
+      if (!enemy.isAlive) continue;
+      this.stageHurtboxes.push(enemy.hurtbox);
+      for (const hb of enemy.getActiveHitboxes()) {
+        this.stageHitboxes.push(hb);
+      }
+    }
+  }
+
+  /** プレイヤーとステージ上の敵・ギミック間の踏みつけ＆ Hitbox / Hurtbox 衝突を一括解決する */
   private resolveStageCombat(): void {
+    // 1. 落下中の踏みつけ攻撃を接触ダメージより先に判定・解決する
+    this.resolveStompAttacks();
+
+    // 2. 羽スイング攻撃および敵接触ダメージの Hitbox / Hurtbox 解決
     const playerHits = this.player.getActiveHitboxes();
     if (playerHits.length === 0 && this.stageHitboxes.length === 0) {
       return;
@@ -218,12 +263,61 @@ export class GameScene extends Scene {
     const allHurtboxes: Hurtbox[] = [this.player.hurtbox, ...this.stageHurtboxes];
 
     const events = resolveCombatHits(allHitboxes, allHurtboxes);
+    if (events.length === 0) return;
+
+    let enemyDamaged = false;
     for (const ev of events) {
       if (ev.hurtbox.entityId === this.player.entityId) {
         this.player.takeDamage(ev.damage, ev.knockbackDir);
+      } else {
+        const targetEnemy = this.enemyById.get(ev.hurtbox.entityId);
+        if (targetEnemy?.takeDamage(ev.damage, ev.knockbackDir)) {
+          enemyDamaged = true;
+        }
       }
-      // 敵エンティティ側の被弾処理は次ステップ（Enemy 実装）でここに接続する
     }
+
+    if (enemyDamaged) {
+      this.syncEnemyCombatBoxes();
+    }
+  }
+
+  /**
+   * プレイヤーが敵を上から踏みつけたか判定し、成立時は敵へダメージを与えて小ジャンプさせる。
+   * 複数体を同時に踏んだ場合も1フレームでまとめてダメージを与え、接触被弾を防ぐ。
+   */
+  private resolveStompAttacks(): void {
+    if (!this.player.canStomp() || this.enemies.length === 0) {
+      return;
+    }
+
+    const stompedEnemies: Enemy[] = [];
+    let highestEnemyTop = Number.POSITIVE_INFINITY;
+
+    for (const enemy of this.enemies) {
+      if (!enemy.isAlive) continue;
+      const hurt = enemy.hurtbox;
+      if (!hurt.active) continue;
+
+      if (this.player.canStompTarget(hurt.rect)) {
+        stompedEnemies.push(enemy);
+        if (hurt.rect.y < highestEnemyTop) {
+          highestEnemyTop = hurt.rect.y;
+        }
+      }
+    }
+
+    if (stompedEnemies.length === 0) {
+      return;
+    }
+
+    for (const enemy of stompedEnemies) {
+      const knockbackDir: -1 | 1 = enemy.centerX >= this.player.centerX ? 1 : -1;
+      enemy.takeDamage(PLAYER_CONFIG.stompDamage, knockbackDir, true);
+    }
+
+    this.player.bounceFromStomp(highestEnemyTop);
+    this.syncEnemyCombatBoxes();
   }
 
   /** 指定インデックスのステージを構築・リセットする */
@@ -255,13 +349,15 @@ export class GameScene extends Scene {
       }
     }
 
-    this.stageHitboxes = [];
-    this.stageHurtboxes = [];
+    this.clearEnemies();
 
     // 既存ステージ描画の破棄
     if (this.stageView) {
       this.worldContainer.removeChild(this.stageView.container);
       this.stageView.container.destroy({ children: true });
+    }
+    if (this.enemyLayer.parent === this.worldContainer) {
+      this.worldContainer.removeChild(this.enemyLayer);
     }
     if (this.player.container.parent === this.worldContainer) {
       this.worldContainer.removeChild(this.player.container);
@@ -270,10 +366,12 @@ export class GameScene extends Scene {
       this.worldContainer.removeChild(this.debugOverlay);
     }
 
-    // 新ステージ描画とプレイヤー・デバッグレイヤー配置
+    // 新ステージ描画と敵・プレイヤー・デバッグレイヤー配置
     this.stageView = new StageView(this.currentStage);
+    this.spawnStageEnemies();
     this.worldContainer.addChild(
       this.stageView.container,
+      this.enemyLayer,
       this.player.container,
       this.debugOverlay,
     );
@@ -285,8 +383,36 @@ export class GameScene extends Scene {
     this.updateTimerDisplay();
   }
 
+  private clearEnemies(): void {
+    for (const enemy of this.enemies) {
+      this.enemyLayer.removeChild(enemy.container);
+      enemy.container.destroy({ children: true });
+    }
+    this.enemies = [];
+    this.enemyById.clear();
+    this.stageHitboxes = [];
+    this.stageHurtboxes = [];
+  }
+
+  private spawnStageEnemies(): void {
+    const spawns = this.currentStage.enemies ?? [];
+    for (let i = 0; i < spawns.length; i++) {
+      const spawnData = spawns[i]!;
+      const id = `${this.currentStage.id}-enemy-${i + 1}`;
+      const enemy = createEnemy(id, spawnData);
+      this.enemies.push(enemy);
+      this.enemyById.set(id, enemy);
+      this.enemyLayer.addChild(enemy.container);
+    }
+    this.syncEnemyCombatBoxes();
+  }
+
   private respawnPlayer(): void {
     this.player.spawnAt(this.currentStage.spawn.x, this.currentStage.spawn.y, true);
+    for (const enemy of this.enemies) {
+      enemy.reset();
+    }
+    this.syncEnemyCombatBoxes();
     this.updateHpDisplay();
     this.updateStateBadge();
     if (this.showDebugColliders) {
@@ -436,11 +562,19 @@ export class GameScene extends Scene {
   private renderDebugColliders(): void {
     this.debugOverlay.clear();
 
-    // 1. プレイヤーの地形衝突 AABB（水色）
+    // 1. プレイヤーの地形衝突 AABB（水色）と敵の地形衝突 AABB（オレンジ）
     const b = this.player.bounds;
     this.debugOverlay
       .rect(b.x, b.y, b.width, b.height)
       .stroke({ color: 0x38bdf8, width: 1.5, alpha: 0.75 });
+
+    for (const enemy of this.enemies) {
+      if (!enemy.isAlive) continue;
+      const eb = enemy.bounds;
+      this.debugOverlay
+        .rect(eb.x, eb.y, eb.width, eb.height)
+        .stroke({ color: 0xfb923c, width: 1.5, alpha: 0.75 });
+    }
 
     // 2. プレイヤーの被弾判定 Hurtbox（有効時は緑、無敵時は黄色半透明）
     const hb = this.player.hurtbox;
@@ -458,7 +592,16 @@ export class GameScene extends Scene {
         .stroke({ color: 0x22c55e, width: 2 });
     }
 
-    // 4. アクティブな攻撃判定 Hitbox 群（ピンク・マゼンタ）
+    // 4. 落下中に有効なプレイヤー足元の踏みつけセンサー（水色〜シアン枠）
+    if (this.player.canStomp()) {
+      const stomp = this.player.stompHitboxRect;
+      this.debugOverlay
+        .rect(stomp.x, stomp.y, stomp.width, stomp.height)
+        .fill({ color: 0x38bdf8, alpha: 0.24 })
+        .stroke({ color: 0x0ea5e9, width: 2 });
+    }
+
+    // 5. アクティブな攻撃判定 Hitbox 群（ピンク・マゼンタ）
     const activeAttacks = [...this.player.getActiveHitboxes(), ...this.stageHitboxes];
     for (const atk of activeAttacks) {
       this.debugOverlay

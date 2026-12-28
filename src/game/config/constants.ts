@@ -76,6 +76,16 @@ export const PLAYER_CONFIG = {
   wingSwingOffsetX: 6,
   wingSwingOffsetY: 8,
 
+  /** 踏みつけ攻撃のダメージ量 */
+  stompDamage: 1,
+  /** 踏みつけ成功時に敵の上で跳ねる小ジャンプ初速 (px/s, 上向きが負) */
+  stompBounceVelocity: -450,
+  /** 踏みつけ判定（足元センサー）の左右内側マージンと高さ (px) */
+  stompFootInsetX: 3,
+  stompFootHeight: 18,
+  /** 前フレーム足元座標が敵上端から許容されるめり込み量 (px) */
+  stompTopTolerance: 18,
+
   /** 被弾時のノックバック初速 (px/s) */
   knockbackSpeedX: 230,
   knockbackSpeedY: -330,
@@ -83,4 +93,70 @@ export const PLAYER_CONFIG = {
   hurtStunDuration: 0.22,
   /** 被弾後の無敵時間（点滅持続時間, 秒） */
   invincibleDuration: 1.2,
+} as const;
+
+/** 敵キャラクター共通およびタイプ別の物理・戦闘調整パラメータ */
+export const ENEMY_CONFIG = {
+  /** プレイヤー接触時に与える基本ダメージ */
+  contactDamage: 1,
+  /** 地形AABBから内側に縮める被弾判定（Hurtbox）のマージン (px) */
+  hurtboxInsetX: 2,
+  hurtboxInsetY: 2,
+  /** 地形AABBから内側に縮める接触攻撃判定（Hitbox）のマージン (px) */
+  contactHitboxInsetX: 5,
+  contactHitboxInsetY: 5,
+
+  /** 被弾時の白フラッシュ・硬直時間 (秒) */
+  hurtFlashDuration: 0.16,
+  hurtStunDuration: 0.14,
+  /** 被弾時のノックバック初速 (px/s) */
+  knockbackSpeedX: 145,
+  knockbackSpeedY: -190,
+  /** 撃破時のポップ演出時間 (秒) */
+  defeatDuration: 0.3,
+
+  /** 地上型エネミー共通の重力加速度・最大落下速度 */
+  gravity: 1650,
+  maxFallSpeed: 860,
+
+  /** 1. 往復パトロール型（トコトコ歩き） */
+  patrol: {
+    width: 36,
+    height: 32,
+    hp: 1,
+    moveSpeed: 95,
+    /** 足場端の落下防止センサー先読み距離・深さ (px) */
+    ledgeProbeOffsetX: 6,
+    ledgeProbeDepth: 8,
+  },
+
+  /** 2. ジャンプ型（溜め→ぴょんぴょん跳躍） */
+  jumper: {
+    width: 38,
+    height: 36,
+    hp: 2,
+    /** 着地から次のジャンプまでの待機時間（予備動作を含む合計秒数） */
+    jumpInterval: 1.05,
+    /** ジャンプ直前のしゃがみ予備動作時間 (秒) */
+    telegraphDuration: 0.28,
+    /** ジャンプ初速 (px/s, 上向きが負) */
+    jumpVelocity: -570,
+    /** ジャンプ中の水平移動速度 (px/s) */
+    horizontalJumpSpeed: 115,
+  },
+
+  /** 3. 飛行型（サイン波ふわふわ移動） */
+  flyer: {
+    width: 36,
+    height: 32,
+    hp: 1,
+    /** 水平往復の移動速度 (px/s) */
+    horizontalSpeed: 115,
+    /** スポーン基準位置からの片道往復距離 (px) */
+    defaultPatrolRange: 150,
+    /** サイン波の上下振幅 (px) */
+    waveAmplitude: 38,
+    /** サイン波の角速度 (rad/s) */
+    waveAngularSpeed: 3.4,
+  },
 } as const;
