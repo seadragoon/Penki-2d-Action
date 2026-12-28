@@ -56,7 +56,7 @@ export class PenguinSpriteVisual implements ICharacterVisual {
   private wasGrounded = false;
   private prevVy = 0;
 
-  constructor(textures: PlayerTextures, targetHeight = PLAYER_CONFIG.visualHeight) {
+  constructor(textures: PlayerTextures, targetHeight: number = PLAYER_CONFIG.visualHeight) {
     this.textures = textures;
 
     // 足元の接地影（地面の上面に自然に乗る高さへ配置）

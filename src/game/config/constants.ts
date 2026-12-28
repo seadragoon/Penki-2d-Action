@@ -9,6 +9,8 @@ export const DEFAULT_KEY_BINDINGS: Record<string, string[]> = {
   down: ['ArrowDown', 'KeyS'],
   jump: ['Space', 'KeyZ', 'KeyW', 'ArrowUp'],
   attack: ['KeyX', 'KeyJ'],
+  confirm: ['Enter', 'Space', 'KeyZ'],
+  back: ['Escape'],
   reset: ['KeyR'],
   nextStage: ['KeyN'],
 };

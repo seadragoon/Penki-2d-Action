@@ -12,6 +12,11 @@ export class SceneManager {
     this.stage = stage;
   }
 
+  /** 現在アクティブなシーンを返す */
+  public get activeScene(): Scene | null {
+    return this.currentScene;
+  }
+
   public changeScene(nextScene: Scene): void {
     if (this.currentScene) {
       this.currentScene.onExit();

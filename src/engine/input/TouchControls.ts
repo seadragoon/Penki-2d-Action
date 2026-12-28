@@ -24,6 +24,8 @@ export class TouchControls {
   private isTouchEnabled: boolean;
   /** 現在縦持ちブロック状態（横持ち専用案内表示中）か */
   private portraitBlocked = false;
+  /** 現在のシーンでゲームプレイ用仮想パッドを表示するか（タイトル・リザルト画面では非表示） */
+  private gameplayControlsEnabled = true;
 
   /** ジョイスティック操作中の pointerId */
   private joystickPointerId: number | null = null;
@@ -93,6 +95,16 @@ export class TouchControls {
   /** 縦持ち状態のためゲーム進行を一時停止すべきか */
   public get isPortraitBlocked(): boolean {
     return this.portraitBlocked;
+  }
+
+  /** シーンに応じてゲームプレイ用仮想パッド（スティック＆ボタン）の表示可否を切り替える */
+  public setGameplayControlsVisible(visible: boolean): void {
+    if (this.gameplayControlsEnabled === visible) return;
+    this.gameplayControlsEnabled = visible;
+    if (!visible) {
+      this.resetAllTouches();
+    }
+    this.refreshLayoutState();
   }
 
   public destroy(): void {
@@ -170,7 +182,7 @@ export class TouchControls {
       this.orientationOverlay.classList.add('is-visible');
     } else {
       this.orientationOverlay.classList.remove('is-visible');
-      if (this.isTouchEnabled) {
+      if (this.isTouchEnabled && this.gameplayControlsEnabled) {
         this.controlsRoot.classList.add('is-visible');
       } else {
         this.controlsRoot.classList.remove('is-visible');

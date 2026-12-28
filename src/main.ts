@@ -5,7 +5,7 @@ import {
   SCREEN_HEIGHT,
   SCREEN_WIDTH,
 } from './game/config/constants';
-import { GameScene } from './game/scenes/GameScene';
+import { TitleScene } from './game/scenes/TitleScene';
 
 async function bootstrap(): Promise<void> {
   const mountElement = document.getElementById('app');
@@ -16,15 +16,15 @@ async function bootstrap(): Promise<void> {
   const game = new Game({
     width: SCREEN_WIDTH,
     height: SCREEN_HEIGHT,
-    backgroundColor: 0x0f172a,
+    backgroundColor: 0x7dd3fc,
     mountElement,
     bindings: DEFAULT_KEY_BINDINGS,
   });
 
-  // PixiJS v8 レンダラー初期化後にキャラクタースプライトをプリロードしてシーン開始
+  // PixiJS v8 レンダラー初期化後にキャラクタースプライトをプリロードしてタイトルシーン開始
   await game.init();
   await loadPlayerTextures();
-  game.scenes.changeScene(new GameScene(game));
+  game.scenes.changeScene(new TitleScene(game));
 }
 
 bootstrap().catch((err: unknown) => {
