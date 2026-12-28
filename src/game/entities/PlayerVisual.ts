@@ -43,8 +43,8 @@ export class PenguinSpriteVisual implements ICharacterVisual {
   private readonly sprite: Sprite;
   private readonly textures: PlayerTextures;
 
-  /** テクスチャ原寸から目標表示高さに合わせる基準スケール */
-  private readonly baseScale: number;
+  /** ゲーム内での目標表示高さ (px) */
+  private readonly targetHeight: number;
 
   private walkPhase = 0;
   private idleTimer = 0;
@@ -58,6 +58,7 @@ export class PenguinSpriteVisual implements ICharacterVisual {
 
   constructor(textures: PlayerTextures, targetHeight: number = PLAYER_CONFIG.visualHeight) {
     this.textures = textures;
+    this.targetHeight = targetHeight;
 
     // 足元の接地影（地面の上面に自然に乗る高さへ配置）
     this.shadow.ellipse(0, 0, 18, 4.5).fill({ color: 0x0f172a, alpha: 0.24 });
@@ -68,8 +69,7 @@ export class PenguinSpriteVisual implements ICharacterVisual {
     this.sprite.anchor.set(0.5, 1.0);
 
     const texHeight = Math.max(1, textures.wingDown.height);
-    this.baseScale = targetHeight / texHeight;
-    this.sprite.scale.set(this.baseScale);
+    this.sprite.scale.set(this.targetHeight / texHeight);
 
     this.bodyMotion.addChild(this.sprite);
     this.view.addChild(this.shadow, this.bodyMotion);
@@ -150,14 +150,29 @@ export class PenguinSpriteVisual implements ICharacterVisual {
       }
     }
 
-    // 3. テクスチャとトランスフォームの反映
-    this.sprite.texture = useWingUp ? this.textures.wingUp : this.textures.wingDown;
+    // 3. 向きと羽の状態に応じたテクスチャ選択＆スケール正規化
+    const hasDedicatedLeft =
+      state.facing === -1 &&
+      this.textures.leftWingDown !== undefined &&
+      this.textures.leftWingUp !== undefined;
 
-    // 向き反転は view ではなく sprite/bodyMotion 側で行い、傾き方向も向きに合わせる
+    const nextTexture = hasDedicatedLeft
+      ? useWingUp
+        ? this.textures.leftWingUp!
+        : this.textures.leftWingDown!
+      : useWingUp
+        ? this.textures.wingUp
+        : this.textures.wingDown;
+
+    this.sprite.texture = nextTexture;
+    this.sprite.scale.set(this.targetHeight / Math.max(1, nextTexture.height));
+
+    // 左向き専用テクスチャがある場合は左右反転（負のスケール）を使わずそのまま描画する
+    const mirrorX = hasDedicatedLeft ? 1 : state.facing;
     this.bodyMotion.position.y = PLAYER_CONFIG.visualFootOffsetY + hopY;
     this.bodyMotion.rotation = tilt * state.facing;
     this.bodyMotion.scale.set(
-      state.facing * this.deformX * breathX,
+      mirrorX * this.deformX * breathX,
       this.deformY * breathY,
     );
 
