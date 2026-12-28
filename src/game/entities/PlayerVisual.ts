@@ -15,6 +15,14 @@ export interface CharacterVisualState {
   grounded: boolean;
   /** ステートマシン上の現在状態 */
   state: PlayerStateId;
+  /** 羽スイング攻撃エフェクトの進行度 (0.0 ~ 1.0、非攻撃時は null) */
+  attackProgress?: number | null;
+  /** 攻撃開始時の向き */
+  attackFacing?: 1 | -1;
+  /** 被弾後の無敵時間中か（点滅表示用） */
+  invincible?: boolean;
+  /** 無敵時間の残り秒数 */
+  invincibleTimer?: number;
 }
 
 /**
@@ -28,18 +36,17 @@ export interface ICharacterVisual {
 }
 
 /**
- * 実写ぬいぐるみ2コマ（羽下げ・羽上げ）を用いたコマ撮り風スプライトアニメーションクラス。
- * - 待機: 呼吸する柔らかい伸縮 ＋ ときどき小さくパタッと羽を動かす
- * - 歩行: 羽下げ⇄羽上げのパタパタ切り替え ＋ ぴょこぴょこ跳ねるバウンス＆前後の傾き
- * - ジャンプ上昇: 縦ストレッチ ＋ 羽上げポーズ
- * - 落下中: 空中でパタパタ羽ばたくアニメーション
- * - 着地瞬間: ぬいぐるみらしいぷにっとしたスクワッシュ（潰れ→弾성復帰）
+ * 実写ぬいぐるみスプライト（右向き2枚＋左向き2枚）を用いたコマ撮り風アニメーションクラス。
+ * - 待機・歩行・ジャンプ・落下・着地スクワッシュ
+ * - 羽スイング攻撃エフェクト（パステル三日月スラッシュ＋きらきら星）
+ * - 被弾ノックバック姿勢と無敵時間の点滅表示
  */
 export class PenguinSpriteVisual implements ICharacterVisual {
   public readonly view = new Container();
 
   private readonly shadow = new Graphics();
   private readonly bodyMotion = new Container();
+  private readonly slashEffect = new Graphics();
   private readonly sprite: Sprite;
   private readonly textures: PlayerTextures;
 
@@ -55,6 +62,7 @@ export class PenguinSpriteVisual implements ICharacterVisual {
   private deformY = 1;
   private wasGrounded = false;
   private prevVy = 0;
+  private wasAttacking = false;
 
   constructor(textures: PlayerTextures, targetHeight: number = PLAYER_CONFIG.visualHeight) {
     this.textures = textures;
@@ -72,12 +80,18 @@ export class PenguinSpriteVisual implements ICharacterVisual {
     this.sprite.scale.set(this.targetHeight / texHeight);
 
     this.bodyMotion.addChild(this.sprite);
-    this.view.addChild(this.shadow, this.bodyMotion);
+    this.view.addChild(this.shadow, this.bodyMotion, this.slashEffect);
   }
 
   public update(state: CharacterVisualState, dt: number): void {
-    // 1. 離陸・着地瞬間のスクワッシュ＆ストレッチ検出
-    if (this.wasGrounded && !state.grounded && state.vy < -100) {
+    const isAttacking =
+      state.attackProgress !== null && state.attackProgress !== undefined;
+
+    // 1. 離陸・着地・攻撃開始瞬間のスクワッシュ＆ストレッチ検出
+    if (isAttacking && !this.wasAttacking) {
+      this.deformX = 1.08;
+      this.deformY = 0.94;
+    } else if (this.wasGrounded && !state.grounded && state.vy < -100) {
       // ジャンプ離陸：縦にシュッと伸びる
       this.deformX = 0.86;
       this.deformY = 1.15;
@@ -101,23 +115,24 @@ export class PenguinSpriteVisual implements ICharacterVisual {
     let breathY = 1;
     let useWingUp = false;
 
-    if (state.grounded) {
+    if (state.state === 'hurt') {
+      // 被弾ノックバック中：羽を上げて後ろへ仰け反るリアクション
+      useWingUp = true;
+      tilt = -0.18;
+    } else if (state.grounded) {
       this.airFlapTimer = 0;
 
       if (speedRatio > 0.06) {
-        // 2A. 地上歩行：よちよちホップ＆前後スイング＆パタパタ切り替え
+        // 地上歩行：よちよちホップ＆前後スイング＆パタパタ切り替え
         this.idleTimer = 0;
         this.walkPhase += dt * (8 + speedRatio * 9);
 
         const sinWave = Math.sin(this.walkPhase);
-        // 1歩ごとにぴょこんと跳ねる
         hopY = -Math.abs(sinWave) * 5.5 * speedRatio;
-        // 前後にちょこちょこ傾く
         tilt = sinWave * 0.085 * speedRatio;
-        // 跳ね上がっている半周期で羽を上げる（パタパタ歩き）
         useWingUp = Math.abs(sinWave) > 0.52;
       } else {
-        // 2B. 地上待機：柔らかい呼吸と、約3.4秒ごとの小さな羽パタッ演出
+        // 地上待機：柔らかい呼吸と、約3.4秒ごとの小さな羽パタッ演出
         this.walkPhase = 0;
         this.idleTimer += dt;
 
@@ -125,34 +140,38 @@ export class PenguinSpriteVisual implements ICharacterVisual {
         breathX = 1 - breath;
         breathY = 1 + breath;
 
-        // ときどき嬉しそうに1回パタッとする
         const cycle = this.idleTimer % 3.4;
         useWingUp = cycle > 3.18 && cycle < 3.34;
       }
     } else {
-      // 2C. 空中（ジャンプ上昇〜落下）
+      // 空中（ジャンプ上昇〜落下）
       this.walkPhase = 0;
       this.idleTimer = 0;
 
       if (state.vy < -90) {
-        // 上昇中：元気よく羽をバンザイして少し上向きに傾く
         useWingUp = true;
         tilt = -0.06;
       } else if (state.vy > 110) {
-        // 落下中：空中で一生懸命パタパタ羽ばたく
         this.airFlapTimer += dt * 15;
         useWingUp = Math.sin(this.airFlapTimer) > 0;
         tilt = 0.05;
       } else {
-        // ジャンプ頂点付近
         useWingUp = false;
         tilt = 0;
       }
     }
 
-    // 3. 向きと羽の状態に応じたテクスチャ選択＆スケール正規化
+    // 羽スイング攻撃中は元気よく羽を振り上げ→振り下ろすポーズで上書き
+    const effectiveFacing = isAttacking ? (state.attackFacing ?? state.facing) : state.facing;
+    if (isAttacking) {
+      const p = state.attackProgress!;
+      useWingUp = p < 0.72;
+      tilt = p < 0.25 ? -0.08 : 0.13;
+    }
+
+    // 2. 向きと羽の状態に応じたテクスチャ選択＆スケール正規化
     const hasDedicatedLeft =
-      state.facing === -1 &&
+      effectiveFacing === -1 &&
       this.textures.leftWingDown !== undefined &&
       this.textures.leftWingUp !== undefined;
 
@@ -167,16 +186,26 @@ export class PenguinSpriteVisual implements ICharacterVisual {
     this.sprite.texture = nextTexture;
     this.sprite.scale.set(this.targetHeight / Math.max(1, nextTexture.height));
 
-    // 左向き専用テクスチャがある場合は左右反転（負のスケール）を使わずそのまま描画する
-    const mirrorX = hasDedicatedLeft ? 1 : state.facing;
+    const mirrorX = hasDedicatedLeft ? 1 : effectiveFacing;
     this.bodyMotion.position.y = PLAYER_CONFIG.visualFootOffsetY + hopY;
-    this.bodyMotion.rotation = tilt * state.facing;
+    this.bodyMotion.rotation = tilt * effectiveFacing;
     this.bodyMotion.scale.set(
       mirrorX * this.deformX * breathX,
       this.deformY * breathY,
     );
 
-    // 影の表示（接地中〜低空ホップ時は濃く、ジャンプ中は薄く小さく）
+    // 3. 無敵時間中の点滅表現
+    if (state.invincible) {
+      const timer = state.invincibleTimer ?? 0;
+      this.bodyMotion.alpha = Math.floor(timer * 22) % 2 === 0 ? 0.32 : 0.96;
+    } else {
+      this.bodyMotion.alpha = 1;
+    }
+
+    // 4. 羽スイング攻撃のパステル三日月＆お星さまエフェクト描画
+    this.updateWingSlashEffect(isAttacking ? state.attackProgress! : null, effectiveFacing);
+
+    // 5. 影の表示
     if (state.grounded) {
       const hopRatio = Math.min(Math.abs(hopY) / 6, 1);
       this.shadow.visible = true;
@@ -188,11 +217,90 @@ export class PenguinSpriteVisual implements ICharacterVisual {
 
     this.wasGrounded = state.grounded;
     this.prevVy = state.vy;
+    this.wasAttacking = isAttacking;
+  }
+
+  /** 前方にポップな三日月スラッシュ軌跡ときらきら星を描画する */
+  private updateWingSlashEffect(progress: number | null, dir: 1 | -1): void {
+    this.slashEffect.clear();
+    if (progress === null) {
+      this.slashEffect.visible = false;
+      return;
+    }
+
+    this.slashEffect.visible = true;
+    const alpha = progress < 0.65 ? 0.95 : Math.max(0, ((1 - progress) / 0.35) * 0.95);
+    const reachX = (22 + progress * 16) * dir;
+    const centerY = -30 + progress * 6;
+
+    // 外側のパステルピンク＆イエローの三日月スイング弧
+    const outerX = reachX + 18 * dir;
+    const innerX = reachX + 6 * dir;
+    this.slashEffect
+      .poly([
+        reachX - 4 * dir,
+        centerY - 22,
+        outerX,
+        centerY - 8,
+        outerX + 4 * dir,
+        centerY + 4,
+        outerX - 2 * dir,
+        centerY + 18,
+        reachX - 4 * dir,
+        centerY + 24,
+        innerX + 2 * dir,
+        centerY + 10,
+        innerX + 4 * dir,
+        centerY,
+        innerX,
+        centerY - 11,
+      ])
+      .fill({ color: 0xfde047, alpha: alpha * 0.88 })
+      .stroke({ color: 0xf472b6, width: 2.5, alpha: alpha * 0.9 });
+
+    // スイング先端に弾けるお星さま2つ
+    const star1X = outerX + 5 * dir;
+    const star1Y = centerY - 10 + progress * 16;
+    this.drawDiamondStar(this.slashEffect, star1X, star1Y, 7.5, 0xffffff, alpha);
+    this.drawDiamondStar(this.slashEffect, star1X, star1Y, 5, 0xfacc15, alpha);
+
+    const star2X = reachX + 10 * dir;
+    const star2Y = centerY + 16 - progress * 8;
+    this.drawDiamondStar(this.slashEffect, star2X, star2Y, 5, 0xf9a8d4, alpha * 0.9);
+  }
+
+  private drawDiamondStar(
+    g: Graphics,
+    cx: number,
+    cy: number,
+    r: number,
+    color: number,
+    alpha: number,
+  ): void {
+    const inner = r * 0.34;
+    g.poly([
+      cx,
+      cy - r,
+      cx + inner,
+      cy - inner,
+      cx + r,
+      cy,
+      cx + inner,
+      cy + inner,
+      cx,
+      cy + r,
+      cx - inner,
+      cy + inner,
+      cx - r,
+      cy,
+      cx - inner,
+      cy - inner,
+    ]).fill({ color, alpha });
   }
 }
 
 /**
- * フォールバック用の仮図形ペンギン（テクスチャ未ロード時用）。
+ * フォールバック用の仮図形キャラクター（テクスチャ未ロード時・単体テスト時用）。
  */
 export class PlaceholderPenguinVisual implements ICharacterVisual {
   public readonly view = new Container();
@@ -201,6 +309,7 @@ export class PlaceholderPenguinVisual implements ICharacterVisual {
   private readonly leftFoot = new Graphics();
   private readonly rightFoot = new Graphics();
   private readonly wing = new Graphics();
+  private readonly slash = new Graphics();
 
   private walkPhase = 0;
 
@@ -222,11 +331,16 @@ export class PlaceholderPenguinVisual implements ICharacterVisual {
     this.rightFoot.position.set(5, -4);
 
     this.bodyContainer.addChild(body, this.wing);
-    this.view.addChild(this.leftFoot, this.bodyContainer, this.rightFoot);
+    this.view.addChild(this.leftFoot, this.bodyContainer, this.rightFoot, this.slash);
   }
 
   public update(state: CharacterVisualState, dt: number): void {
     this.view.scale.x = state.facing;
+    this.view.alpha = state.invincible
+      ? Math.floor((state.invincibleTimer ?? 0) * 22) % 2 === 0
+        ? 0.35
+        : 1
+      : 1;
 
     const speedRatio = Math.min(Math.abs(state.vx) / 300, 1);
 
@@ -250,6 +364,12 @@ export class PlaceholderPenguinVisual implements ICharacterVisual {
       this.rightFoot.position.set(5, -4);
       this.bodyContainer.position.y = 0;
       this.wing.rotation = 0.08;
+    }
+
+    this.slash.clear();
+    if (state.attackProgress !== null && state.attackProgress !== undefined) {
+      this.wing.rotation = -1.1 + state.attackProgress * 1.4;
+      this.slash.circle(28, -28, 12).fill({ color: 0xfde047, alpha: 0.7 });
     }
   }
 

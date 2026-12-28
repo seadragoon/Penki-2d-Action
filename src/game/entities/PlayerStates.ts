@@ -1,8 +1,9 @@
 import type { IState } from '../../engine/fsm/StateMachine';
+import { PLAYER_CONFIG } from '../config/constants';
 import type { Player } from './Player';
 
-/** プレイヤーの基本アクション状態ID */
-export type PlayerStateId = 'idle' | 'run' | 'jump' | 'fall';
+/** プレイヤーのアクション状態ID */
+export type PlayerStateId = 'idle' | 'run' | 'jump' | 'fall' | 'hurt';
 
 /** 地上走行へ遷移・維持する水平速度しきい値 (px/s) */
 const RUN_SPEED_THRESHOLD = 8;
@@ -89,5 +90,32 @@ export class PlayerFallState implements IState<Player, PlayerStateId> {
     }
 
     player.applyHorizontalMovement(dt);
+  }
+}
+
+/**
+ * 被弾ノックバック硬直状態（Hurt）:
+ * ダメージを受けて吹き飛び中の短時間状態。硬直が解けると接地状況に応じて復帰する。
+ */
+export class PlayerHurtState implements IState<Player, PlayerStateId> {
+  public readonly id = 'hurt' as const;
+
+  public onUpdate(player: Player, dt: number): void {
+    // ノックバック中の水平速度を緩やかに減衰させる
+    const decel = (player.grounded ? PLAYER_CONFIG.groundDecel : PLAYER_CONFIG.airDecel) * 0.65;
+    if (player.vx > 0) {
+      player.vx = Math.max(0, player.vx - decel * dt);
+    } else if (player.vx < 0) {
+      player.vx = Math.min(0, player.vx + decel * dt);
+    }
+
+    if (!player.isHurtStunned) {
+      if (player.grounded) {
+        const shouldRun = player.moveAxis !== 0 || Math.abs(player.vx) > RUN_SPEED_THRESHOLD;
+        player.fsm.changeState(shouldRun ? 'run' : 'idle');
+      } else {
+        player.fsm.changeState('fall');
+      }
+    }
   }
 }

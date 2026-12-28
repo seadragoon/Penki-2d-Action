@@ -2,10 +2,12 @@ import { Container } from 'pixi.js';
 import { StateMachine } from '../../engine/fsm/StateMachine';
 import type { InputManager } from '../../engine/input/InputManager';
 import { moveAndSlideAABB, type Rect } from '../../engine/physics/AABB';
+import { createHitbox, type Hitbox, type Hurtbox } from '../../engine/physics/Combat';
 import { getPlayerTextures } from '../assets/playerAssets';
 import { PLAYER_CONFIG } from '../config/constants';
 import {
   PlayerFallState,
+  PlayerHurtState,
   PlayerIdleState,
   PlayerJumpState,
   PlayerRunState,
@@ -18,15 +20,27 @@ import {
 } from './PlayerVisual';
 
 /**
+ * 攻撃スロット識別子。
+ * - 'normal': 通常攻撃（羽スイング）
+ * - 'special1' / 'special2': 条件解放で利用可能になる将来の特殊攻撃2ボタン用スロット
+ */
+export type AttackSlotId = 'normal' | 'special1' | 'special2';
+
+/**
  * プレイヤーエンティティ。
- * 物理・当たり判定（AABB）、ステートマシン（Idle / Run / Jump / Fall）、
- * および見た目（ICharacterVisual）を分離して保持する。
+ * - 地形衝突判定（bounds: AABB）
+ * - 被弾判定（hurtbox: Hurtbox）
+ * - 攻撃判定（getActiveHitboxes(): Hitbox[]）
+ * - ステートマシン（Idle / Run / Jump / Fall / Hurt）
+ * - 見た目（ICharacterVisual）
+ * をそれぞれ分離して管理する。
  */
 export class Player {
+  public readonly entityId = 'player';
   public readonly container = new Container();
   public readonly fsm: StateMachine<Player, PlayerStateId>;
 
-  /** ワールド空間でのAABB左上座標とサイズ */
+  /** ワールド空間での地形衝突用AABB左上座標とサイズ */
   public x = 0;
   public y = 0;
   public readonly width = PLAYER_CONFIG.hitboxWidth;
@@ -36,20 +50,39 @@ export class Player {
   public vx = 0;
   public vy = 0;
 
-  /** 状態フラグ */
+  /** 接地・向きフラグ */
   public grounded = false;
   public groundedOnOneWay = false;
   public facing: 1 | -1 = 1;
+
+  /** HP 管理 */
+  public readonly maxHp = PLAYER_CONFIG.maxHp;
+  public hp: number = PLAYER_CONFIG.maxHp;
 
   /** 現フレームの入力キャッシュ（各 State から参照） */
   public moveAxis = 0;
   public isJumpHeld = false;
 
-  /** アクション補助タイマー群 */
+  /** ジャンプ・床すり抜け補助タイマー */
   private coyoteTimer = 0;
   private jumpBufferTimer = 0;
   private oneWayDropTimer = 0;
   private jumpCutApplied = false;
+
+  /** 被弾ノックバック＆無敵時間タイマー */
+  private hurtStunTimer = 0;
+  private invincibleTimer = 0;
+
+  /** 攻撃アクション管理（通常攻撃＋将来の特殊攻撃スロット拡張用） */
+  private readonly unlockedSpecialSlots = new Set<Exclude<AttackSlotId, 'normal'>>();
+  private activeAttackSlot: AttackSlotId | null = null;
+  private attackFacing: 1 | -1 = 1;
+  private attackElapsed = 0;
+  private attackStartupDuration = 0;
+  private attackActiveDuration = 0;
+  private attackCooldownTimer = 0;
+  private currentAttackHitbox: Hitbox | null = null;
+  private attackInstanceCounter = 0;
 
   private visual: ICharacterVisual;
 
@@ -68,13 +101,38 @@ export class Player {
       .register(new PlayerIdleState())
       .register(new PlayerRunState())
       .register(new PlayerJumpState())
-      .register(new PlayerFallState());
+      .register(new PlayerFallState())
+      .register(new PlayerHurtState());
     this.fsm.changeState('idle');
   }
 
   /** 現在のステートマシン状態IDを返す */
   public get state(): PlayerStateId {
     return this.fsm.currentStateId ?? 'idle';
+  }
+
+  /** 被弾後の無敵時間中か */
+  public get isInvincible(): boolean {
+    return this.invincibleTimer > 0;
+  }
+
+  /** 被弾ノックバックによる操作硬直中か */
+  public get isHurtStunned(): boolean {
+    return this.hurtStunTimer > 0;
+  }
+
+  /** 現在攻撃アクション中（前隙〜攻撃判定持続中）か */
+  public get isAttacking(): boolean {
+    return this.activeAttackSlot !== null;
+  }
+
+  /** 現在攻撃判定（Hitbox）が発生しているフレーム区間か */
+  public get isAttackHitboxActive(): boolean {
+    if (!this.activeAttackSlot || !this.currentAttackHitbox) return false;
+    return (
+      this.attackElapsed >= this.attackStartupDuration &&
+      this.attackElapsed < this.attackStartupDuration + this.attackActiveDuration
+    );
   }
 
   /** 後からキャラクタービジュアルを差し替えるためのメソッド */
@@ -86,8 +144,11 @@ export class Player {
     this.syncContainerPosition();
   }
 
-  /** 指定座標（AABB左上）へ配置し、速度・タイマー・状態をリセットする */
-  public spawnAt(x: number, y: number): void {
+  /**
+   * 指定座標（AABB左上）へ配置し、速度・タイマー・状態・戦闘状態をリセットする。
+   * resetHp = true（既定）の場合は HP も最大値へ回復する。
+   */
+  public spawnAt(x: number, y: number, resetHp = true): void {
     this.x = x;
     this.y = y;
     this.vx = 0;
@@ -97,15 +158,25 @@ export class Player {
     this.facing = 1;
     this.moveAxis = 0;
     this.isJumpHeld = false;
+
+    if (resetHp) {
+      this.hp = this.maxHp;
+    }
+
     this.coyoteTimer = 0;
     this.jumpBufferTimer = 0;
     this.oneWayDropTimer = 0;
     this.jumpCutApplied = false;
+    this.hurtStunTimer = 0;
+    this.invincibleTimer = 0;
+    this.attackCooldownTimer = 0;
+    this.cancelAttack();
+
     this.fsm.changeState('fall', true);
     this.syncContainerPosition();
   }
 
-  /** 現在の当たり判定矩形を返す */
+  /** 地形衝突用の当たり判定矩形（AABB）を返す */
   public get bounds(): Rect {
     return {
       x: this.x,
@@ -113,6 +184,49 @@ export class Player {
       width: this.width,
       height: this.height,
     };
+  }
+
+  /**
+   * 被弾判定（Hurtbox）を返す。
+   * 地形AABBよりわずかに内側に設定し、無敵時間中やHP0時は active = false となる。
+   */
+  public get hurtbox(): Hurtbox {
+    const insetX = PLAYER_CONFIG.hurtboxInsetX;
+    const insetY = PLAYER_CONFIG.hurtboxInsetY;
+    return {
+      entityId: this.entityId,
+      faction: 'player',
+      rect: {
+        x: this.x + insetX,
+        y: this.y + insetY,
+        width: Math.max(4, this.width - insetX * 2),
+        height: Math.max(4, this.height - insetY * 2),
+      },
+      active: !this.isInvincible && this.hp > 0,
+    };
+  }
+
+  /** 現在アクティブな攻撃判定（Hitbox）配列を返す */
+  public getActiveHitboxes(): readonly Hitbox[] {
+    if (!this.isAttackHitboxActive || !this.currentAttackHitbox) {
+      return [];
+    }
+    return [this.currentAttackHitbox];
+  }
+
+  /** 将来の特殊攻撃スロットを条件達成時に解放／ロック制御する */
+  public setSpecialSlotUnlocked(slot: Exclude<AttackSlotId, 'normal'>, unlocked: boolean): void {
+    if (unlocked) {
+      this.unlockedSpecialSlots.add(slot);
+    } else {
+      this.unlockedSpecialSlots.delete(slot);
+    }
+  }
+
+  /** 指定した攻撃スロットが現在解放されているか */
+  public isAttackSlotUnlocked(slot: AttackSlotId): boolean {
+    if (slot === 'normal') return true;
+    return this.unlockedSpecialSlots.has(slot);
   }
 
   /** カメラ追従用の中心X座標 */
@@ -126,7 +240,7 @@ export class Player {
   }
 
   /**
-   * 固定タイムステップごとの入力・ステートマシン・物理更新。
+   * 固定タイムステップごとの入力・ステートマシン・攻撃・物理更新。
    */
   public fixedUpdate(
     dt: number,
@@ -137,24 +251,45 @@ export class Player {
     this.moveAxis = input.getAxis('left', 'right');
     this.isJumpHeld = input.isDown('jump');
 
-    // 1. 接地中はコヨーテタイムを満タンに維持
-    if (this.grounded) {
+    // 1. 無敵・被弾硬直・攻撃クールダウンのタイマー更新
+    if (this.invincibleTimer > 0) {
+      this.invincibleTimer = Math.max(0, this.invincibleTimer - dt);
+    }
+    if (this.hurtStunTimer > 0) {
+      this.hurtStunTimer = Math.max(0, this.hurtStunTimer - dt);
+    }
+    if (this.attackCooldownTimer > 0) {
+      this.attackCooldownTimer = Math.max(0, this.attackCooldownTimer - dt);
+    }
+
+    // 2. 接地中はコヨーテタイムを満タンに維持（被弾硬直中を除く）
+    if (this.grounded && !this.isHurtStunned) {
       this.coyoteTimer = PLAYER_CONFIG.coyoteTime;
     }
 
-    // 2. ジャンプ押下瞬間の処理（すり抜け床の下り判定 or ジャンプバッファ登録）
-    if (input.isJustPressed('jump')) {
-      if (this.grounded && this.groundedOnOneWay && input.isDown('down')) {
-        this.performOneWayDrop();
-      } else {
-        this.jumpBufferTimer = PLAYER_CONFIG.jumpBufferTime;
+    // 3. 被弾硬直中でなければジャンプ・攻撃入力を受け付ける
+    if (!this.isHurtStunned) {
+      if (input.isJustPressed('jump')) {
+        if (this.grounded && this.groundedOnOneWay && input.isDown('down')) {
+          this.performOneWayDrop();
+        } else {
+          this.jumpBufferTimer = PLAYER_CONFIG.jumpBufferTime;
+        }
+      }
+
+      if (input.isJustPressed('attack')) {
+        this.tryStartAttack('normal');
+      } else if (input.isJustPressed('special1')) {
+        this.tryStartAttack('special1');
+      } else if (input.isJustPressed('special2')) {
+        this.tryStartAttack('special2');
       }
     }
 
-    // 3. 現在のステート（Idle / Run / Jump / Fall）に応じた更新
+    // 4. 現在のステート（Idle / Run / Jump / Fall / Hurt）に応じた更新
     this.fsm.update(dt);
 
-    // 4. 補助タイマーのカウントダウン
+    // 5. 補助タイマーのカウントダウン
     if (!this.grounded) {
       this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
       this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
@@ -163,7 +298,7 @@ export class Player {
       this.oneWayDropTimer = Math.max(0, this.oneWayDropTimer - dt);
     }
 
-    // 5. 重力加算とAABB軸分離移動（ソリッド＋すり抜け床）
+    // 6. 重力加算とAABB軸分離移動（ソリッド＋すり抜け床）
     this.vy = Math.min(this.vy + PLAYER_CONFIG.gravity * dt, PLAYER_CONFIG.maxFallSpeed);
 
     const result = moveAndSlideAABB(this.bounds, this.vx, this.vy, dt, solids, {
@@ -178,10 +313,13 @@ export class Player {
     this.grounded = result.grounded;
     this.groundedOnOneWay = result.groundedOnOneWay;
 
-    // 6. 物理衝突結果に基づく状態同期（着地・天井衝突・崖からの踏み外し）
+    // 7. 攻撃タイマー進行とプレイヤー座標に追従する Hitbox 位置更新
+    this.updateActiveAttack(dt);
+
+    // 8. 物理衝突結果に基づく状態同期
     this.reconcileStateAfterPhysics();
 
-    // 7. ビジュアル更新と描画座標同期
+    // 9. ビジュアル更新と描画座標同期
     this.visual.update(
       {
         facing: this.facing,
@@ -189,13 +327,77 @@ export class Player {
         vy: this.vy,
         grounded: this.grounded,
         state: this.state,
+        attackProgress: this.getAttackVisualProgress(),
+        attackFacing: this.attackFacing,
+        invincible: this.isInvincible,
+        invincibleTimer: this.invincibleTimer,
       },
       dt,
     );
     this.syncContainerPosition();
   }
 
-  /** 左右入力に基づく水平方向の加減速を適用する（各 State から1フレーム1回呼ばれる） */
+  /**
+   * 指定スロットの攻撃を開始する。
+   * 現在は 'normal'（通常攻撃：羽スイング）を実装し、特殊攻撃2種は将来の拡張フックを備える。
+   */
+  public tryStartAttack(slot: AttackSlotId = 'normal'): boolean {
+    if (this.isHurtStunned || this.hp <= 0) return false;
+    if (!this.isAttackSlotUnlocked(slot)) return false;
+    if (this.attackCooldownTimer > 0 || this.activeAttackSlot !== null) return false;
+
+    if (slot === 'normal') {
+      this.activeAttackSlot = 'normal';
+      this.attackFacing = this.facing;
+      this.attackElapsed = 0;
+      this.attackStartupDuration = PLAYER_CONFIG.wingSwingStartup;
+      this.attackActiveDuration = PLAYER_CONFIG.wingSwingActive;
+      this.attackCooldownTimer = PLAYER_CONFIG.wingSwingCooldown;
+
+      this.attackInstanceCounter++;
+      this.currentAttackHitbox = createHitbox({
+        instanceId: `wing-swing-${this.attackInstanceCounter}`,
+        skillId: 'wing-swing',
+        faction: 'player',
+        rect: this.computeWingSwingRect(),
+        damage: PLAYER_CONFIG.wingSwingDamage,
+        knockbackDirX: this.attackFacing,
+        oncePerSwing: true,
+      });
+      return true;
+    }
+
+    // special1 / special2 は今後の特殊攻撃実装時にここへ分岐を追加する
+    return false;
+  }
+
+  /**
+   * 敵やギミックからダメージを受け、ノックバックと無敵時間を発生させる。
+   * 無敵時間中などで無効化された場合は false を返す。
+   */
+  public takeDamage(amount: number, knockbackDir: -1 | 1): boolean {
+    if (amount <= 0 || this.isInvincible || this.hp <= 0) {
+      return false;
+    }
+
+    this.hp = Math.max(0, this.hp - amount);
+    this.invincibleTimer = PLAYER_CONFIG.invincibleDuration;
+    this.hurtStunTimer = PLAYER_CONFIG.hurtStunDuration;
+
+    this.cancelAttack();
+    this.coyoteTimer = 0;
+    this.jumpBufferTimer = 0;
+
+    this.vx = knockbackDir * PLAYER_CONFIG.knockbackSpeedX;
+    this.vy = PLAYER_CONFIG.knockbackSpeedY;
+    this.grounded = false;
+    this.groundedOnOneWay = false;
+
+    this.fsm.changeState('hurt', true);
+    return true;
+  }
+
+  /** 左右入力に基づく水平方向の加減速を適用する */
   public applyHorizontalMovement(dt: number): void {
     if (this.moveAxis !== 0) {
       this.facing = this.moveAxis > 0 ? 1 : -1;
@@ -208,9 +410,7 @@ export class Player {
     }
   }
 
-  /**
-   * ジャンプバッファと接地（またはコヨーテタイム）が有効なら Jump 状態へ遷移してジャンプを発動する。
-   */
+  /** ジャンプバッファと接地（またはコヨーテタイム）が有効ならジャンプを発動する */
   public tryConsumeJump(dt: number): boolean {
     const canJump = this.grounded || this.coyoteTimer > 0;
     if (this.jumpBufferTimer <= 0 || !canJump) {
@@ -219,7 +419,6 @@ export class Player {
 
     this.fsm.changeState('jump', true);
     this.applyHorizontalMovement(dt);
-    // 先行入力（ジャンプバッファ）時にすでにボタンが離されていた場合も小ジャンプにする
     this.checkVariableJumpCut();
     return true;
   }
@@ -242,6 +441,56 @@ export class Player {
     }
   }
 
+  /** 攻撃タイマーを進め、持続時間終了時に攻撃状態をクリアする */
+  private updateActiveAttack(dt: number): void {
+    if (!this.activeAttackSlot) return;
+
+    this.attackElapsed += dt;
+    const totalAttackTime = this.attackStartupDuration + this.attackActiveDuration;
+
+    if (this.attackElapsed >= totalAttackTime) {
+      this.cancelAttack();
+      return;
+    }
+
+    if (this.currentAttackHitbox) {
+      this.currentAttackHitbox.rect = this.computeWingSwingRect();
+    }
+  }
+
+  private cancelAttack(): void {
+    this.activeAttackSlot = null;
+    this.attackElapsed = 0;
+    this.currentAttackHitbox = null;
+  }
+
+  /** プレイヤーの現在位置と攻撃向きから羽スイングの Hitbox 矩形を算出する */
+  private computeWingSwingRect(): Rect {
+    const hitW = PLAYER_CONFIG.wingSwingWidth;
+    const hitH = PLAYER_CONFIG.wingSwingHeight;
+    const offsetX = PLAYER_CONFIG.wingSwingOffsetX;
+    const offsetY = PLAYER_CONFIG.wingSwingOffsetY;
+
+    const hitX =
+      this.attackFacing === 1
+        ? this.x + this.width - offsetX
+        : this.x + offsetX - hitW;
+
+    return {
+      x: hitX,
+      y: this.y + offsetY,
+      width: hitW,
+      height: hitH,
+    };
+  }
+
+  /** 描画用の攻撃アニメーション進行度 (0.0 ~ 1.0) を算出する */
+  private getAttackVisualProgress(): number | null {
+    if (!this.activeAttackSlot) return null;
+    const total = Math.max(0.001, this.attackStartupDuration + this.attackActiveDuration);
+    return Math.min(1, Math.max(0, this.attackElapsed / total));
+  }
+
   /** すり抜け床の上で「下＋ジャンプ」が押された際の下り開始処理 */
   private performOneWayDrop(): void {
     this.oneWayDropTimer = PLAYER_CONFIG.oneWayDropDuration;
@@ -257,18 +506,21 @@ export class Player {
   private reconcileStateAfterPhysics(): void {
     const current = this.state;
 
+    // 被弾ノックバック硬直中は HurtState 側で復帰タイミングを管理する
+    if (current === 'hurt' && this.isHurtStunned) {
+      return;
+    }
+
     if (this.grounded) {
       this.coyoteTimer = PLAYER_CONFIG.coyoteTime;
-      if (current === 'fall' || current === 'jump') {
+      if (current === 'fall' || current === 'jump' || current === 'hurt') {
         const shouldRun = this.moveAxis !== 0 || Math.abs(this.vx) > 8;
         this.fsm.changeState(shouldRun ? 'run' : 'idle');
       }
     } else {
-      if (current === 'idle' || current === 'run') {
-        // 足場から踏み外して空中へ出た瞬間（coyoteTimer は残るため猶予ジャンプ可能）
+      if (current === 'idle' || current === 'run' || current === 'hurt') {
         this.fsm.changeState('fall');
       } else if (current === 'jump' && this.vy >= 0) {
-        // 天井に頭をぶつけた、または頂点に達した瞬間
         this.fsm.changeState('fall');
       }
     }

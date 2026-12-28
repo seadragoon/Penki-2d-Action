@@ -13,6 +13,10 @@ export const DEFAULT_KEY_BINDINGS: Record<string, string[]> = {
   back: ['Escape'],
   reset: ['KeyR'],
   nextStage: ['KeyN'],
+  toggleDebug: ['F2'],
+  // 将来の条件付き特殊攻撃2ボタン用の予約アクション名（キーボード初期割り当て）
+  special1: ['KeyC', 'KeyK'],
+  special2: ['KeyV', 'KeyL'],
 };
 
 /** プレイヤー物理・アクション調整パラメータ */
@@ -52,4 +56,31 @@ export const PLAYER_CONFIG = {
   gravity: 1650,
   /** 最大落下速度 (px/s) */
   maxFallSpeed: 920,
+
+  // ===== 戦闘・Hitbox / Hurtbox パラメータ =====
+  /** 最大HP */
+  maxHp: 3,
+  /** 地形AABBから内側に縮める被弾判定（Hurtbox）のマージン (px) */
+  hurtboxInsetX: 5,
+  hurtboxInsetY: 6,
+
+  /** 通常攻撃（羽スイング）の発生前隙・攻撃判定持続・全体クールダウン (秒) */
+  wingSwingStartup: 0.035,
+  wingSwingActive: 0.14,
+  wingSwingCooldown: 0.25,
+  /** 羽スイング攻撃のダメージ量 */
+  wingSwingDamage: 1,
+  /** 羽スイング Hitbox の幅・高さとプレイヤー前面からのオフセット (px) */
+  wingSwingWidth: 46,
+  wingSwingHeight: 48,
+  wingSwingOffsetX: 6,
+  wingSwingOffsetY: 8,
+
+  /** 被弾時のノックバック初速 (px/s) */
+  knockbackSpeedX: 230,
+  knockbackSpeedY: -330,
+  /** 被弾時の操作不能ノックバック硬直時間 (秒) */
+  hurtStunDuration: 0.22,
+  /** 被弾後の無敵時間（点滅持続時間, 秒） */
+  invincibleDuration: 1.2,
 } as const;
