@@ -428,14 +428,8 @@ export class GameScene extends Scene {
 
     for (const item of this.items) {
       item.fixedUpdate(dt);
-      if (item.isActive && this.player.hp > 0 && intersectsAABB(playerBox, item.bounds)) {
-        if (item.collect()) {
-          const wasFullHp = this.player.hp >= this.player.maxHp;
-          this.player.heal(item.healAmount);
-          this.addScore(
-            wasFullHp ? SCORE_CONFIG.cakeFullHpBonus : SCORE_CONFIG.cakeCollect,
-          );
-        }
+      if (item.tryCollectBy(this.player)) {
+        this.addScore(SCORE_CONFIG.cakeCollect);
       }
     }
   }

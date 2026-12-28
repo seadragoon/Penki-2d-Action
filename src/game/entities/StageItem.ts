@@ -1,5 +1,5 @@
 import { Container, Graphics } from 'pixi.js';
-import type { Rect } from '../../engine/physics/AABB';
+import { intersectsAABB, type Rect } from '../../engine/physics/AABB';
 import { GIMMICK_CONFIG } from '../config/constants';
 
 /** 現在サポートするステージアイテム種別（回復ケーキ。将来の追加アイテム用に拡張可能なユニオン型） */
@@ -163,6 +163,25 @@ export class CakeItem {
     if (this.collected) return false;
     this.collected = true;
     this.collectTimer = 0;
+    return true;
+  }
+
+  /**
+   * プレイヤーとの接触・体力条件を判定し、体力が減っている場合のみ取得＆HP回復を行う。
+   * 体力が最大（満タン）のときは取得せず温存（false）する。
+   */
+  public tryCollectBy(target: {
+    readonly bounds: Rect;
+    readonly hp: number;
+    readonly maxHp: number;
+    heal(amount: number): number;
+  }): boolean {
+    if (!this.isActive) return false;
+    if (target.hp <= 0 || target.hp >= target.maxHp) return false;
+    if (!intersectsAABB(target.bounds, this.bounds)) return false;
+
+    if (!this.collect()) return false;
+    target.heal(this.healAmount);
     return true;
   }
 

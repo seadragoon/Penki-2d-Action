@@ -115,21 +115,26 @@ describe('ステージギミック（SpikeHazard / MovingPlatform / Checkpoint�
     expect(cp.isActivated).toBe(false);
   });
 
-  it('CakeItem & Player.heal: ケーキ取得でHPが上限まで回復し、演出後に消滅、reset()で復活する', () => {
+  it('CakeItem & Player.heal: HP満タン時はケーキを取得せず温存し、HP減少時のみ取得して上限まで回復する', () => {
     const { player } = createTestPlayer();
     player.spawnAt(100, 200);
-    player.takeDamage(2, -1);
-    expect(player.hp).toBe(PLAYER_CONFIG.maxHp - 2);
+    expect(player.isFullHp).toBe(true);
 
     const cake = new CakeItem('cake-1', { kind: 'cake', x: 105, y: 210 });
     expect(cake.isActive).toBe(true);
 
-    // 1個目のケーキ取得で +1 回復
-    expect(cake.collect()).toBe(true);
-    expect(cake.collect()).toBe(false);
+    // 1. HP満タン時にケーキへ重なっても取得されずフィールドに残る
+    expect(cake.tryCollectBy(player)).toBe(false);
+    expect(cake.isActive).toBe(true);
+
+    // 2. ダメージを受けてHPが減った状態で触れると取得でき、HPが回復する
+    player.takeDamage(2, -1);
+    expect(player.hp).toBe(PLAYER_CONFIG.maxHp - 2);
+    expect(player.isFullHp).toBe(false);
+
+    expect(cake.tryCollectBy(player)).toBe(true);
+    expect(cake.tryCollectBy(player)).toBe(false);
     expect(cake.isActive).toBe(false);
-    const healed1 = player.heal(cake.healAmount);
-    expect(healed1).toBe(1);
     expect(player.hp).toBe(PLAYER_CONFIG.maxHp - 1);
 
     // 大量回復しても maxHp を超えない

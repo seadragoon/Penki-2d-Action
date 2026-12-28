@@ -122,6 +122,11 @@ export class Player {
     return this.invincibleTimer > 0;
   }
 
+  /** HPが最大値（満タン）か */
+  public get isFullHp(): boolean {
+    return this.hp >= this.maxHp;
+  }
+
   /** 被弾ノックバックによる操作硬直中か */
   public get isHurtStunned(): boolean {
     return this.hurtStunTimer > 0;

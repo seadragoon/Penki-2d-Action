@@ -217,9 +217,7 @@ export const SCORE_CONFIG = {
     flyer: 150,
     jumper: 200,
   },
-  /** HP満タン時にケーキを取得した際のボーナススコア */
-  cakeFullHpBonus: 150,
-  /** ケーキ取得時の基本スコア */
+  /** ケーキ取得時のスコア */
   cakeCollect: 50,
   /** チェックポイント初回通過ボーナス */
   checkpointBonus: 200,
