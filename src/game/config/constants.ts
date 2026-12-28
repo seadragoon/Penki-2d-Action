@@ -6,9 +6,11 @@ export const SCREEN_HEIGHT = 720;
 export const DEFAULT_KEY_BINDINGS: Record<string, string[]> = {
   left: ['ArrowLeft', 'KeyA'],
   right: ['ArrowRight', 'KeyD'],
+  up: ['ArrowUp', 'KeyW'],
   down: ['ArrowDown', 'KeyS'],
   jump: ['Space', 'KeyZ', 'KeyW', 'ArrowUp'],
   attack: ['KeyX', 'KeyJ'],
+  pause: ['Escape', 'KeyP'],
   confirm: ['Enter', 'Space', 'KeyZ'],
   back: ['Escape'],
   reset: ['KeyR'],
@@ -60,6 +62,8 @@ export const PLAYER_CONFIG = {
   // ===== 戦闘・Hitbox / Hurtbox パラメータ =====
   /** 最大HP */
   maxHp: 3,
+  /** ゲーム開始時の初期残機数 */
+  initialLives: 3,
   /** 地形AABBから内側に縮める被弾判定（Hurtbox）のマージン (px) */
   hurtboxInsetX: 5,
   hurtboxInsetY: 6,
@@ -204,4 +208,21 @@ export const GIMMICK_CONFIG = {
     /** 取得時のポップ消滅演出時間 (秒) */
     collectDuration: 0.28,
   },
+} as const;
+
+/** スコア加算テーブル */
+export const SCORE_CONFIG = {
+  enemyDefeat: {
+    patrol: 100,
+    flyer: 150,
+    jumper: 200,
+  },
+  /** HP満タン時にケーキを取得した際のボーナススコア */
+  cakeFullHpBonus: 150,
+  /** ケーキ取得時の基本スコア */
+  cakeCollect: 50,
+  /** チェックポイント初回通過ボーナス */
+  checkpointBonus: 200,
+  /** ステージクリア基本ボーナス */
+  stageClearBonus: 500,
 } as const;

@@ -7,6 +7,7 @@ import {
   PlaceholderPenguinVisual,
   type ICharacterVisual,
 } from '../entities/PlayerVisual';
+import { formatScore } from '../ui/GameHud';
 import { PopButton } from '../ui/PopButton';
 import { formatPlayTime, GameScene } from './GameScene';
 import { TitleScene } from './TitleScene';
@@ -16,6 +17,7 @@ export interface GameRunSummary {
   totalTimeSec: number;
   totalRetries: number;
   clearedStages: number;
+  totalScore?: number;
 }
 
 /**
@@ -198,25 +200,26 @@ export class ResultScene extends Scene {
     // スコア・タイム集計ボックス
     const statsBox = new Graphics();
     statsBox
-      .roundRect(cx - 250, 336, 500, 132, 18)
+      .roundRect(cx - 250, 330, 500, 146, 18)
       .fill(0xfdf2f8)
       .stroke({ color: 0xfbcfe8, width: 3 });
 
     const statsText = new Text({
       text:
+        `トータルスコア   :   ${formatScore(this.summary.totalScore ?? 0)}\n` +
         `クリアステージ数 :   ${this.summary.clearedStages} ステージ\n` +
         `トータルタイム   :   ${formatPlayTime(this.summary.totalTimeSec)}\n` +
-        `落下リトライ回数 :   ${this.summary.totalRetries} 回`,
+        `ミス・リトライ数 :   ${this.summary.totalRetries} 回`,
       style: new TextStyle({
         fontFamily: 'sans-serif',
-        fontSize: 20,
+        fontSize: 19,
         fontWeight: 'bold',
-        lineHeight: 34,
+        lineHeight: 31,
         fill: 0x1e293b,
       }),
     });
     statsText.anchor.set(0.5);
-    statsText.position.set(cx, 402);
+    statsText.position.set(cx, 403);
 
     // アクションボタン2種
     this.replayBtn = new PopButton({

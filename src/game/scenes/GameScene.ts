@@ -12,7 +12,7 @@ import {
   type Hitbox,
   type Hurtbox,
 } from '../../engine/physics/Combat';
-import { PLAYER_CONFIG } from '../config/constants';
+import { PLAYER_CONFIG, SCORE_CONFIG } from '../config/constants';
 import type { Enemy } from '../entities/Enemy';
 import { createEnemy } from '../entities/EnemyTypes';
 import { Checkpoint, MovingPlatform, SpikeHazard } from '../entities/Gimmicks';
@@ -21,25 +21,27 @@ import { CakeItem } from '../entities/StageItem';
 import { isOneWayPlatform, type StageData } from '../level/StageTypes';
 import { STAGES } from '../level/stages';
 import { StageView } from '../level/StageView';
+import { formatHudTime, formatScore, GameHud } from '../ui/GameHud';
+import { GameOverModal, type GameOverAction } from '../ui/GameOverModal';
+import { PauseModal, type PauseMenuAction } from '../ui/PauseModal';
 import { PopButton } from '../ui/PopButton';
 import { ResultScene } from './ResultScene';
 import { TitleScene } from './TitleScene';
 
-type GamePhase = 'playing' | 'miss' | 'stage-clear' | 'all-clear-transition';
+export { formatHudTime as formatPlayTime };
 
-/** 秒数を MM:SS.d 形式の文字列へ整形する */
-export function formatPlayTime(seconds: number): string {
-  const safe = Math.max(0, seconds);
-  const mins = Math.floor(safe / 60);
-  const secs = Math.floor(safe % 60);
-  const tenths = Math.floor((safe * 10) % 10);
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`;
-}
+type GamePhase =
+  | 'playing'
+  | 'paused'
+  | 'miss'
+  | 'game-over'
+  | 'stage-clear'
+  | 'all-clear-transition';
 
 /**
  * 横スクロールアクション本編シーン。
- * - worldContainer: カメラ追従でスクロールするステージ＆エンティティ＆デバッグ判定空間
- * - uiContainer: 画面固定のステージ名・HP・タイム・状態バッジ・落下/戦闘不能通知・クリアモーダル
+ * - worldContainer: カメラ追従でスクロールするステージ＆ギミック＆アイテム＆エンティティ空間
+ * - uiContainer: カメラから独立した固定レイヤー（GameHud・通知バナー・ポーズ画面・クリア／ゲームオーバーモーダル）
  */
 export class GameScene extends Scene {
   private readonly game: Game;
@@ -80,7 +82,10 @@ export class GameScene extends Scene {
   /** Hitbox / Hurtbox / 地形AABB の可視化デバッグフラグ（F2キーでON/OFF） */
   private showDebugColliders = false;
 
-  /** ステージ別および通しプレイの計測値 */
+  /** 残機・スコア・タイム・リトライ計測値 */
+  private lives: number = PLAYER_CONFIG.initialLives;
+  private score = 0;
+  private stageStartScore = 0;
   private stageElapsedSec = 0;
   private stageRetries = 0;
   private completedTimeSec = 0;
@@ -92,22 +97,19 @@ export class GameScene extends Scene {
   private phaseTimer = 0;
   private clearMenuIndex: 0 | 1 | 2 = 0;
 
-  /** HUD 要素 */
-  private stageTitleText!: Text;
-  private hpText!: Text;
-  private timerAndRetryText!: Text;
-  private stateBadgeText!: Text;
-  private helpText!: Text;
-  private lastTouchMode = false;
+  /** UI / HUD コンポーネント群 */
+  private hud!: GameHud;
+  private pauseModal!: PauseModal;
+  private gameOverModal!: GameOverModal;
 
   /** 落下ミス＆戦闘不能＆最終ステージクリア演出用の通知バナー */
-  private noticeBanner = new Container();
-  private noticeBannerBg = new Graphics();
+  private readonly noticeBanner = new Container();
+  private readonly noticeBannerBg = new Graphics();
   private noticeBannerTitle!: Text;
   private noticeBannerSub!: Text;
 
   /** ステージクリア時の選択モーダル */
-  private clearModal = new Container();
+  private readonly clearModal = new Container();
   private clearModalTitle!: Text;
   private clearModalStats!: Text;
   private nextStageBtn!: PopButton;
@@ -121,24 +123,57 @@ export class GameScene extends Scene {
     this.camera = new Camera2D(game.width, game.height);
   }
 
+  /** 現在ポーズ画面を開いて一時停止中か */
+  public get isPaused(): boolean {
+    return this.phase === 'paused';
+  }
+
+  /** 現在の残機数 */
+  public get currentLives(): number {
+    return this.lives;
+  }
+
+  /** 現在の累計スコア */
+  public get currentScore(): number {
+    return this.score;
+  }
+
   public onEnter(): void {
     this.game.touch.setGameplayControlsVisible(true);
     this.game.input.clearAll();
 
     this.root.addChild(this.worldContainer, this.uiContainer);
-    this.buildHUD();
+
+    this.hud = new GameHud({
+      onPauseClick: () => {
+        if (this.phase === 'playing') {
+          this.openPauseMenu();
+        }
+      },
+    });
+
+    this.pauseModal = new PauseModal({
+      screenWidth: this.game.width,
+      screenHeight: this.game.height,
+      onAction: (action) => this.executePauseAction(action),
+    });
+
+    this.gameOverModal = new GameOverModal({
+      screenWidth: this.game.width,
+      screenHeight: this.game.height,
+      onAction: (action) => this.executeGameOverAction(action),
+    });
+
+    this.uiContainer.addChild(this.hud.view);
     this.buildNoticeBanner();
     this.buildStageClearModal();
+    this.uiContainer.addChild(this.pauseModal.view, this.gameOverModal.view);
+
     this.loadStage(this.stageIndex, true);
   }
 
   public fixedUpdate(dt: number): void {
-    const { input, touch } = this.game;
-
-    if (touch.isTouchDevice !== this.lastTouchMode) {
-      this.lastTouchMode = touch.isTouchDevice;
-      this.updateHelpText();
-    }
+    const { input } = this.game;
 
     // F2キーで Hitbox / Hurtbox / 地形AABB のデバッグ表示を切り替え
     if (input.isJustPressed('toggleDebug')) {
@@ -146,11 +181,31 @@ export class GameScene extends Scene {
       if (!this.showDebugColliders) {
         this.debugOverlay.clear();
       }
+      this.refreshHud(0);
     }
 
-    // 1. 落下ミス・HP0ミス演出中の更新
+    // 1. ポーズ画面表示中（ワールド物理・タイマー停止）
+    if (this.phase === 'paused') {
+      const action = this.pauseModal.handleInput(input);
+      if (action) {
+        this.executePauseAction(action);
+      }
+      return;
+    }
+
+    // 2. ゲームオーバー選択モーダル中
+    if (this.phase === 'game-over') {
+      const action = this.gameOverModal.handleInput(input);
+      if (action) {
+        this.executeGameOverAction(action);
+      }
+      return;
+    }
+
+    // 3. 落下ミス・HP0ミス演出中の更新
     if (this.phase === 'miss') {
       this.phaseTimer -= dt;
+      this.refreshHud(dt);
       if (
         this.phaseTimer <= 0 ||
         input.isJustPressed('confirm') ||
@@ -162,15 +217,16 @@ export class GameScene extends Scene {
       return;
     }
 
-    // 2. 中間ステージクリア選択モーダル中の更新
+    // 4. 中間ステージクリア選択モーダル中の更新
     if (this.phase === 'stage-clear') {
       this.updateStageClearModalInput();
       return;
     }
 
-    // 3. 最終ステージクリア → リザルト画面への遷移演出中
+    // 5. 最終ステージクリア → リザルト画面への遷移演出中
     if (this.phase === 'all-clear-transition') {
       this.phaseTimer -= dt;
+      this.refreshHud(dt);
       if (this.phaseTimer <= 0 || input.isJustPressed('confirm')) {
         this.goToResultScene();
       }
@@ -179,13 +235,14 @@ export class GameScene extends Scene {
 
     // ===== 通常プレイ中（phase === 'playing'） =====
 
-    if (input.isJustPressed('back')) {
-      this.returnToTitle();
+    if (input.isJustPressed('pause')) {
+      this.openPauseMenu();
       return;
     }
 
     if (input.isJustPressed('reset')) {
       this.stageRetries++;
+      this.score = this.stageStartScore;
       this.loadStage(this.stageIndex, false);
       return;
     }
@@ -196,7 +253,6 @@ export class GameScene extends Scene {
     }
 
     this.stageElapsedSec += dt;
-    this.updateTimerDisplay();
 
     // 1. 動く足場の移動と、上に乗っているプレイヤー／敵のライド追従
     this.updateMovingPlatformsAndCarry(dt);
@@ -218,20 +274,20 @@ export class GameScene extends Scene {
     // 5. 踏みつけ＆ Hitbox / Hurtbox（攻撃・敵接触・トゲ）の戦闘衝突解決
     this.resolveStageCombat();
 
-    this.updateHpDisplay();
-    this.updateStateBadge();
+    // 6. HUD 表示の同期
+    this.refreshHud(dt);
 
     if (this.showDebugColliders) {
       this.renderDebugColliders();
     }
 
-    // HPが0になった場合はダメージミス演出へ移行
+    // HPが0になった場合はダメージミス処理へ移行
     if (this.player.hp <= 0) {
       this.onDefeatMiss();
       return;
     }
 
-    // ステージ下端より下へ落下したら落下ミス演出へ移行
+    // ステージ下端より下へ落下したら落下ミス処理へ移行
     if (this.player.y > this.currentStage.height + 80) {
       this.onFallMiss();
       return;
@@ -245,6 +301,61 @@ export class GameScene extends Scene {
     // カメラ追従
     this.camera.follow(this.player.centerX, this.player.centerY, dt);
     this.camera.applyTo(this.worldContainer);
+  }
+
+  /** スコアを加算する */
+  public addScore(points: number): void {
+    if (points <= 0) return;
+    this.score += points;
+  }
+
+  /** ポーズメニューを開き、ゲーム進行およびタッチパッドを一時停止する */
+  public openPauseMenu(): void {
+    if (this.phase !== 'playing') return;
+    this.phase = 'paused';
+    this.game.touch.setGameplayControlsVisible(false);
+    this.game.input.clearAll();
+    this.pauseModal.open({
+      stageName: `${this.currentStage.name} (${this.stageIndex + 1}/${STAGES.length})`,
+      score: this.score,
+      elapsedSec: this.stageElapsedSec,
+      lives: this.lives,
+      hasReachedCheckpoint: this.hasReachedCheckpoint,
+      isTouchDevice: this.game.touch.isTouchDevice,
+    });
+  }
+
+  private executePauseAction(action: PauseMenuAction): void {
+    this.pauseModal.close();
+
+    if (action === 'resume') {
+      this.phase = 'playing';
+      this.game.touch.setGameplayControlsVisible(true);
+      this.game.input.clearAll();
+      return;
+    }
+
+    if (action === 'retry') {
+      this.stageRetries++;
+      this.score = this.stageStartScore;
+      this.loadStage(this.stageIndex, false);
+      return;
+    }
+
+    this.returnToTitle();
+  }
+
+  private executeGameOverAction(action: GameOverAction): void {
+    this.gameOverModal.close();
+
+    if (action === 'retry-stage') {
+      this.lives = PLAYER_CONFIG.initialLives;
+      this.score = this.stageStartScore;
+      this.loadStage(this.stageIndex, true);
+      return;
+    }
+
+    this.returnToTitle();
   }
 
   /** 動く足場を更新し、乗っているエンティティを追従移動させた上で有効コライダー配列を再構築する */
@@ -297,19 +408,20 @@ export class GameScene extends Scene {
     }
   }
 
-  /** チェックポイント通過更新とケーキ取得によるHP回復を行う */
+  /** チェックポイント通過更新とケーキ取得によるHP回復・スコア加算を行う */
   private updateCheckpointsAndItems(dt: number): void {
     const playerBox = this.player.bounds;
 
     for (const cp of this.checkpoints) {
       cp.fixedUpdate(dt);
       if (!cp.isActivated && this.player.hp > 0 && intersectsAABB(playerBox, cp.bounds)) {
-        cp.activate();
-        const nextPos = cp.getRespawnPosition(this.player.width, this.player.height);
-        // より右（進行方向奥）または未到達のチェックポイントに更新
-        if (!this.hasReachedCheckpoint || nextPos.x >= this.activeRespawnPos.x) {
-          this.activeRespawnPos = nextPos;
-          this.hasReachedCheckpoint = true;
+        if (cp.activate()) {
+          this.addScore(SCORE_CONFIG.checkpointBonus);
+          const nextPos = cp.getRespawnPosition(this.player.width, this.player.height);
+          if (!this.hasReachedCheckpoint || nextPos.x >= this.activeRespawnPos.x) {
+            this.activeRespawnPos = nextPos;
+            this.hasReachedCheckpoint = true;
+          }
         }
       }
     }
@@ -318,7 +430,11 @@ export class GameScene extends Scene {
       item.fixedUpdate(dt);
       if (item.isActive && this.player.hp > 0 && intersectsAABB(playerBox, item.bounds)) {
         if (item.collect()) {
+          const wasFullHp = this.player.hp >= this.player.maxHp;
           this.player.heal(item.healAmount);
+          this.addScore(
+            wasFullHp ? SCORE_CONFIG.cakeFullHpBonus : SCORE_CONFIG.cakeCollect,
+          );
         }
       }
     }
@@ -333,6 +449,7 @@ export class GameScene extends Scene {
     };
 
     for (const enemy of this.enemies) {
+      const wasAlive = enemy.isAlive;
       enemy.fixedUpdate(
         dt,
         this.activeSolidPlatforms,
@@ -342,6 +459,9 @@ export class GameScene extends Scene {
       // 穴へ落下した敵は撃破扱いにする
       if (enemy.isAlive && enemy.y > this.currentStage.height + 120) {
         enemy.takeDamage(enemy.hp, 1);
+      }
+      if (wasAlive && !enemy.isAlive) {
+        this.addScore(SCORE_CONFIG.enemyDefeat[enemy.kind]);
       }
     }
 
@@ -371,7 +491,7 @@ export class GameScene extends Scene {
     // 1. 落下中の踏みつけ攻撃を接触ダメージより先に判定・解決する
     this.resolveStompAttacks();
 
-    // 2. 羽スイング攻撃および敵接触ダメージの Hitbox / Hurtbox 解決
+    // 2. 羽スイング攻撃および敵接触・トゲダメージの Hitbox / Hurtbox 解決
     const playerHits = this.player.getActiveHitboxes();
     if (playerHits.length === 0 && this.stageHitboxes.length === 0) {
       return;
@@ -389,8 +509,14 @@ export class GameScene extends Scene {
         this.player.takeDamage(ev.damage, ev.knockbackDir);
       } else {
         const targetEnemy = this.enemyById.get(ev.hurtbox.entityId);
-        if (targetEnemy?.takeDamage(ev.damage, ev.knockbackDir)) {
-          enemyDamaged = true;
+        if (targetEnemy) {
+          const wasAlive = targetEnemy.isAlive;
+          if (targetEnemy.takeDamage(ev.damage, ev.knockbackDir)) {
+            enemyDamaged = true;
+            if (wasAlive && !targetEnemy.isAlive) {
+              this.addScore(SCORE_CONFIG.enemyDefeat[targetEnemy.kind]);
+            }
+          }
         }
       }
     }
@@ -402,7 +528,6 @@ export class GameScene extends Scene {
 
   /**
    * プレイヤーが敵を上から踏みつけたか判定し、成立時は敵へダメージを与えて小ジャンプさせる。
-   * 複数体を同時に踏んだ場合も1フレームでまとめてダメージを与え、接触被弾を防ぐ。
    */
   private resolveStompAttacks(): void {
     if (!this.player.canStomp() || this.enemies.length === 0) {
@@ -430,8 +555,12 @@ export class GameScene extends Scene {
     }
 
     for (const enemy of stompedEnemies) {
+      const wasAlive = enemy.isAlive;
       const knockbackDir: -1 | 1 = enemy.centerX >= this.player.centerX ? 1 : -1;
       enemy.takeDamage(PLAYER_CONFIG.stompDamage, knockbackDir, true);
+      if (wasAlive && !enemy.isAlive) {
+        this.addScore(SCORE_CONFIG.enemyDefeat[enemy.kind]);
+      }
     }
 
     this.player.bounceFromStomp(highestEnemyTop);
@@ -450,11 +579,14 @@ export class GameScene extends Scene {
     this.phaseTimer = 0;
     this.noticeBanner.visible = false;
     this.clearModal.visible = false;
+    this.pauseModal.close();
+    this.gameOverModal.close();
     this.game.touch.setGameplayControlsVisible(true);
 
     if (resetStageStats) {
       this.stageElapsedSec = 0;
       this.stageRetries = 0;
+      this.stageStartScore = this.score;
     }
 
     this.staticSolidPlatforms = [];
@@ -505,9 +637,6 @@ export class GameScene extends Scene {
 
     this.camera.setWorldBounds(this.currentStage.width, this.currentStage.height);
     this.respawnPlayer();
-
-    this.stageTitleText.text = `${this.currentStage.name}  (${this.stageIndex + 1}/${STAGES.length})`;
-    this.updateTimerDisplay();
   }
 
   private clearStageEntities(): void {
@@ -600,8 +729,7 @@ export class GameScene extends Scene {
     }
     this.rebuildActivePlatformLists();
     this.syncStageCombatBoxes();
-    this.updateHpDisplay();
-    this.updateStateBadge();
+    this.refreshHud(0);
     if (this.showDebugColliders) {
       this.renderDebugColliders();
     } else {
@@ -611,30 +739,43 @@ export class GameScene extends Scene {
     this.camera.applyTo(this.worldContainer);
   }
 
-  /** 穴や画面下へ落下した際のミス通知開始 */
+  /** 穴や画面下へ落下した際のミス・残機消費処理 */
   private onFallMiss(): void {
-    this.stageRetries++;
-    this.phase = 'miss';
-    this.phaseTimer = 0.8;
-    this.updateTimerDisplay();
-
-    const respawnLabel = this.hasReachedCheckpoint
-      ? 'チェックポイントからリトライします'
-      : 'スタート地点からリトライします';
-    this.showNoticeBanner('あれれ… 落下ミス！', respawnLabel, 0xfb7185);
+    this.handlePlayerMiss('あれれ… 落下ミス！', 0xfb7185);
   }
 
-  /** ダメージでHPが0になった際のミス通知開始 */
+  /** ダメージでHPが0になった際のミス・残機消費処理 */
   private onDefeatMiss(): void {
-    this.stageRetries++;
-    this.phase = 'miss';
-    this.phaseTimer = 0.9;
-    this.updateTimerDisplay();
+    this.handlePlayerMiss('あいたた… やられちゃった！', 0xf472b6);
+  }
 
-    const respawnLabel = this.hasReachedCheckpoint
-      ? 'HPを回復してチェックポイントからリトライします'
-      : 'HPを回復してスタート地点からリトライします';
-    this.showNoticeBanner('あいたた… やられちゃった！', respawnLabel, 0xf472b6);
+  private handlePlayerMiss(title: string, accentColor: number): void {
+    this.stageRetries++;
+    this.lives = Math.max(0, this.lives - 1);
+    this.refreshHud(0);
+
+    if (this.lives <= 0) {
+      this.phase = 'game-over';
+      this.game.touch.setGameplayControlsVisible(false);
+      this.game.input.clearAll();
+      this.gameOverModal.open({
+        stageName: `${this.currentStage.name} (${this.stageIndex + 1}/${STAGES.length})`,
+        score: this.score,
+        elapsedSec: this.stageElapsedSec,
+      });
+      return;
+    }
+
+    this.phase = 'miss';
+    this.phaseTimer = 0.85;
+    const respawnPointLabel = this.hasReachedCheckpoint
+      ? 'チェックポイントからリトライします'
+      : 'スタート地点からリトライします';
+    this.showNoticeBanner(
+      title,
+      `のこり残機 ×${this.lives}  ・  ${respawnPointLabel}`,
+      accentColor,
+    );
   }
 
   private finishMissAndRespawn(): void {
@@ -646,9 +787,11 @@ export class GameScene extends Scene {
 
   /** ゴールフラッグに到達した際のクリア処理 */
   private onReachGoal(): void {
+    this.addScore(SCORE_CONFIG.stageClearBonus);
     this.completedTimeSec += this.stageElapsedSec;
     this.completedRetries += this.stageRetries;
     this.clearedStagesCount++;
+    this.refreshHud(0);
 
     const isLastStage = this.stageIndex >= STAGES.length - 1;
     if (isLastStage) {
@@ -671,7 +814,7 @@ export class GameScene extends Scene {
     this.clearModalTitle.text = `★  STAGE ${this.stageIndex + 1} CLEAR!  ★`;
     this.clearModalStats.text =
       `${this.currentStage.name}\n` +
-      `クリアタイム: ${formatPlayTime(this.stageElapsedSec)}    ミス回数: ${this.stageRetries} 回`;
+      `SCORE ${formatScore(this.score)}    クリアタイム: ${formatHudTime(this.stageElapsedSec)}    ミス: ${this.stageRetries} 回`;
     this.updateClearModalSelection();
     this.clearModal.visible = true;
   }
@@ -717,6 +860,7 @@ export class GameScene extends Scene {
     this.completedTimeSec = Math.max(0, this.completedTimeSec - this.stageElapsedSec);
     this.completedRetries = Math.max(0, this.completedRetries - this.stageRetries);
     this.clearedStagesCount = Math.max(0, this.clearedStagesCount - 1);
+    this.score = this.stageStartScore;
     this.loadStage(this.stageIndex, true);
   }
 
@@ -735,12 +879,51 @@ export class GameScene extends Scene {
         totalTimeSec: this.completedTimeSec,
         totalRetries: this.completedRetries,
         clearedStages: Math.max(1, this.clearedStagesCount),
+        totalScore: this.score,
       }),
     );
   }
 
   private returnToTitle(): void {
     this.game.scenes.changeScene(new TitleScene(this.game, this.stageIndex));
+  }
+
+  /** HUD へ最新のプレイヤー状態・進行割合・スコア・残機を反映する */
+  private refreshHud(dt: number): void {
+    const startX = this.currentStage.spawn.x;
+    const goalX = Math.max(startX + 1, this.currentStage.goal.x);
+    const span = goalX - startX;
+
+    const progressRatio = Math.max(0, Math.min(1, (this.player.x - startX) / span));
+    const checkpointMarkers = this.checkpoints.map((cp) => ({
+      ratio: Math.max(0, Math.min(1, (cp.bounds.x - startX) / span)),
+      activated: cp.isActivated,
+    }));
+
+    let debugStateLabel: string | null = null;
+    if (this.showDebugColliders) {
+      const atkTag = this.player.isAttacking ? ' [ATK]' : '';
+      const surfaceTag = !atkTag && this.player.groundedOnOneWay ? ' [1WAY]' : '';
+      debugStateLabel = `${(this.player.state ?? 'idle').toUpperCase()}${atkTag}${surfaceTag}`;
+    }
+
+    this.hud.update(
+      {
+        stageTitle: `${this.currentStage.name} (${this.stageIndex + 1}/${STAGES.length})`,
+        hp: this.player.hp,
+        maxHp: this.player.maxHp,
+        lives: this.lives,
+        score: this.score,
+        elapsedSec: this.stageElapsedSec,
+        retries: this.stageRetries,
+        progressRatio,
+        checkpoints: checkpointMarkers,
+        hasReachedCheckpoint: this.hasReachedCheckpoint,
+        isTouchDevice: this.game.touch.isTouchDevice,
+        debugStateLabel,
+      },
+      dt,
+    );
   }
 
   /** Hitbox / Hurtbox / 地形AABB を色分けワイヤーフレームで可視化する（F2デバッグ機能） */
@@ -786,7 +969,7 @@ export class GameScene extends Scene {
         .stroke({ color: 0x0ea5e9, width: 2 });
     }
 
-    // 5. 動く足場・チェックポイント・ケーキアイテムの判定枠（F2デバッグ表示）
+    // 5. 動く足場・チェックポイント・ケーキアイテムの判定枠
     for (const mp of this.movingPlatforms) {
       const c = mp.collider;
       this.debugOverlay
@@ -817,109 +1000,6 @@ export class GameScene extends Scene {
         .fill({ color: 0xf43f5e, alpha: 0.28 })
         .stroke({ color: 0xfb7185, width: 2.5 });
     }
-  }
-
-  /** 画面左上のステージ情報・HPハート・タイム・状態バッジ・クイック操作ボタンを構築 */
-  private buildHUD(): void {
-    const hudPanel = new Graphics();
-    hudPanel
-      .roundRect(16, 16, 650, 86, 14)
-      .fill({ color: 0x0f172a, alpha: 0.74 })
-      .stroke({ color: 0xffffff, width: 2, alpha: 0.28 });
-
-    this.stageTitleText = new Text({
-      text: '',
-      style: new TextStyle({
-        fontFamily: 'sans-serif',
-        fontSize: 18,
-        fontWeight: 'bold',
-        fill: 0xf8fafc,
-      }),
-    });
-    this.stageTitleText.position.set(28, 23);
-
-    this.hpText = new Text({
-      text: '',
-      style: new TextStyle({
-        fontFamily: 'sans-serif',
-        fontSize: 16,
-        fontWeight: 'bold',
-        fill: 0xf9a8d4,
-      }),
-    });
-    this.hpText.position.set(345, 24);
-
-    this.timerAndRetryText = new Text({
-      text: '',
-      style: new TextStyle({
-        fontFamily: 'monospace',
-        fontSize: 13,
-        fontWeight: 'bold',
-        fill: 0xfef08a,
-      }),
-    });
-    this.timerAndRetryText.anchor.set(1, 0);
-    this.timerAndRetryText.position.set(545, 27);
-
-    this.stateBadgeText = new Text({
-      text: '',
-      style: new TextStyle({
-        fontFamily: 'monospace',
-        fontSize: 12.5,
-        fontWeight: 'bold',
-        fill: 0x7dd3fc,
-      }),
-    });
-    this.stateBadgeText.anchor.set(1, 0);
-    this.stateBadgeText.position.set(652, 27);
-
-    this.helpText = new Text({
-      text: '',
-      style: new TextStyle({
-        fontFamily: 'sans-serif',
-        fontSize: 12.5,
-        fill: 0xe2e8f0,
-      }),
-    });
-    this.helpText.position.set(28, 64);
-    this.lastTouchMode = this.game.touch.isTouchDevice;
-    this.updateHelpText();
-
-    const quickRetryBtn = new PopButton({
-      label: '↻ リトライ',
-      width: 112,
-      height: 38,
-      fontSize: 14,
-      variant: 'ghost',
-      onClick: () => {
-        if (this.phase === 'playing') {
-          this.stageRetries++;
-          this.loadStage(this.stageIndex, false);
-        }
-      },
-    });
-    quickRetryBtn.view.position.set(736, 37);
-
-    const quickTitleBtn = new PopButton({
-      label: '⌂ タイトル',
-      width: 112,
-      height: 38,
-      fontSize: 14,
-      variant: 'ghost',
-      onClick: () => this.returnToTitle(),
-    });
-    quickTitleBtn.view.position.set(858, 37);
-
-    this.uiContainer.addChild(
-      hudPanel,
-      this.stageTitleText,
-      this.hpText,
-      this.timerAndRetryText,
-      this.stateBadgeText,
-      this.helpText,
-      quickRetryBtn.view,
-      quickTitleBtn.view,
-    );
   }
 
   private buildNoticeBanner(): void {
@@ -963,7 +1043,7 @@ export class GameScene extends Scene {
 
     this.noticeBannerBg.clear();
     this.noticeBannerBg
-      .roundRect(cx - 270, cy - 56, 540, 112, 22)
+      .roundRect(cx - 280, cy - 56, 560, 112, 22)
       .fill({ color: 0x0f172a, alpha: 0.88 })
       .stroke({ color: accentColor, width: 4 });
 
@@ -984,6 +1064,7 @@ export class GameScene extends Scene {
       color: 0x0f172a,
       alpha: 0.48,
     });
+    backdrop.eventMode = 'static';
 
     const card = new Graphics();
     card
@@ -1069,28 +1150,5 @@ export class GameScene extends Scene {
       hint,
     );
     this.uiContainer.addChild(this.clearModal);
-  }
-
-  private updateHpDisplay(): void {
-    const filled = '♥'.repeat(Math.max(0, this.player.hp));
-    const empty = '♡'.repeat(Math.max(0, this.player.maxHp - this.player.hp));
-    this.hpText.text = `HP ${filled}${empty}`;
-  }
-
-  private updateTimerDisplay(): void {
-    this.timerAndRetryText.text = `TIME ${formatPlayTime(this.stageElapsedSec)}  MISS ${this.stageRetries}`;
-  }
-
-  private updateStateBadge(): void {
-    const atkTag = this.player.isAttacking ? ' [ATK]' : '';
-    const surfaceTag = !atkTag && this.player.groundedOnOneWay ? ' [1WAY]' : '';
-    const stateLabel = (this.player.state ?? 'idle').toUpperCase();
-    this.stateBadgeText.text = `${stateLabel}${atkTag}${surfaceTag}`;
-  }
-
-  private updateHelpText(): void {
-    this.helpText.text = this.lastTouchMode
-      ? '左スティック: 移動   JUMP: ジャンプ(下+で床降り)   ATK: 羽スイング攻撃'
-      : '移動: ←→/AD   ジャンプ: Space/Z/W(下+で床降り)   攻撃: X/J   R: リトライ   F2: 判定表示';
   }
 }

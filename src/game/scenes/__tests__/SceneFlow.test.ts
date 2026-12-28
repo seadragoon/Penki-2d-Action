@@ -102,7 +102,7 @@ describe('シーン遷移フロー（TitleScene → GameScene → ResultScene）
     };
   }
 
-  it('TitleScene から決定入力で GameScene へ遷移し、Esc（back）で TitleScene へ戻れる', () => {
+  it('TitleScene から決定入力で GameScene へ遷移し、ポーズ画面の開閉およびポーズ経由で TitleScene へ戻れる', () => {
     const { game, input: inp, scenes, getControlsVisible } = createMockGame();
 
     scenes.changeScene(new TitleScene(game));
@@ -113,15 +113,46 @@ describe('シーン遷移フロー（TitleScene → GameScene → ResultScene）
     inp.setVirtualAction('confirm', true);
     scenes.fixedUpdate(1 / 60);
     inp.endFrame();
+    inp.setVirtualAction('confirm', false);
 
     expect(scenes.activeScene).toBeInstanceOf(GameScene);
+    const activeGameScene = scenes.activeScene as GameScene;
+    expect(activeGameScene.isPaused).toBe(false);
     expect(getControlsVisible()).toBe(true);
 
-    // back (Escape) で TitleScene へ戻る
-    inp.setVirtualAction('confirm', false);
-    inp.setVirtualAction('back', true);
+    // 1. pause (Esc / P) でポーズ画面が開き、ゲームとタッチパッドが一時停止する
+    inp.setVirtualAction('pause', true);
     scenes.fixedUpdate(1 / 60);
     inp.endFrame();
+    inp.setVirtualAction('pause', false);
+
+    expect(activeGameScene.isPaused).toBe(true);
+    expect(getControlsVisible()).toBe(false);
+
+    // 2. もう一度 pause を押すとゲームに復帰する
+    inp.setVirtualAction('pause', true);
+    scenes.fixedUpdate(1 / 60);
+    inp.endFrame();
+    inp.setVirtualAction('pause', false);
+
+    expect(activeGameScene.isPaused).toBe(false);
+    expect(getControlsVisible()).toBe(true);
+
+    // 3. 再度ポーズを開き、左キー（末尾の「タイトルへ」選択）→ 決定で TitleScene へ戻る
+    inp.setVirtualAction('pause', true);
+    scenes.fixedUpdate(1 / 60);
+    inp.endFrame();
+    inp.setVirtualAction('pause', false);
+
+    inp.setVirtualAction('left', true);
+    scenes.fixedUpdate(1 / 60);
+    inp.endFrame();
+    inp.setVirtualAction('left', false);
+
+    inp.setVirtualAction('confirm', true);
+    scenes.fixedUpdate(1 / 60);
+    inp.endFrame();
+    inp.setVirtualAction('confirm', false);
 
     expect(scenes.activeScene).toBeInstanceOf(TitleScene);
     expect(getControlsVisible()).toBe(false);
