@@ -4,8 +4,14 @@
   "tileSize": 40,
   "theme": "dream-twilight",
   "legend": {
-    "1": { "type": "chest", "contents": "mikan" },
-    "2": { "type": "chest", "contents": "doctor-yellow" }
+    "1": {
+      "type": "chest",
+      "contents": "mikan"
+    },
+    "2": {
+      "type": "chest",
+      "contents": "doctor-yellow"
+    }
   },
   "sections": [
     {
@@ -241,7 +247,12 @@
       "name": "クラウドキング",
       "sectionIndex": 7,
       "enemies": [
-        { "kind": "boss", "colOffset": 23, "row": 14, "maxHp": 11 }
+        {
+          "kind": "boss",
+          "colOffset": 23,
+          "row": 14,
+          "maxHp": 8
+        }
       ]
     }
   ]
