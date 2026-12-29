@@ -9,14 +9,16 @@ import { ENEMY_CONFIG } from '../config/constants';
 import type { IEnemyVisual } from './EnemyVisual';
 
 /** 敵キャラクターの行動タイプ識別子 */
-export type EnemyKind = 'patrol' | 'jumper' | 'flyer';
+export type EnemyKind = 'patrol' | 'jumper' | 'flyer' | 'mid-boss' | 'boss';
 
-/** 敵更新時に必要に応じて参照できるコンテキスト（プレイヤー座標・トゲ等の危険地帯矩形） */
+/** 敵更新時に必要に応じて参照できるコンテキスト（プレイヤー座標・トゲ等の危険地帯矩形・ボスアリーナ範囲） */
 export interface EnemyUpdateContext {
   readonly playerCenterX?: number;
   readonly playerCenterY?: number;
   /** 地上型の敵が踏み込まず手前で折り返す危険地帯（トゲ床など）の矩形リスト */
   readonly hazardRects?: readonly Rect[];
+  /** ボス戦アリーナ等で敵の行動を制限する左右範囲 */
+  readonly arenaBounds?: { readonly minX: number; readonly maxX: number };
 }
 
 /** Enemy 基底クラスの初期化パラメータ */
@@ -73,6 +75,9 @@ export abstract class Enemy {
   /** 被弾・撃破演出タイマー */
   protected hurtFlashTimer = 0;
   protected hurtStunTimer = 0;
+  protected hurtInvincibleTimer = 0;
+  protected hurtInvincibleDuration = 0;
+  protected knockbackResist = 1;
   private defeatTimer = 0;
   private defeated = false;
 
@@ -165,7 +170,7 @@ export abstract class Enemy {
         width: Math.max(4, this.width - ix * 2),
         height: Math.max(4, this.height - iy * 2),
       },
-      active: this.isAlive,
+      active: this.isAlive && this.hurtInvincibleTimer <= 0,
     };
   }
 
@@ -201,6 +206,7 @@ export abstract class Enemy {
     this.hp = this.maxHp;
     this.hurtFlashTimer = 0;
     this.hurtStunTimer = 0;
+    this.hurtInvincibleTimer = 0;
     this.defeatTimer = 0;
     this.defeated = false;
     this.container.visible = true;
@@ -217,23 +223,25 @@ export abstract class Enemy {
    * 既に撃破済みの場合などは false を返す。
    */
   public takeDamage(amount: number, knockbackDir: -1 | 1, fromStomp = false): boolean {
-    if (!this.isAlive || amount <= 0) {
+    if (!this.isAlive || amount <= 0 || this.hurtInvincibleTimer > 0) {
       return false;
     }
 
     this.hp = Math.max(0, this.hp - amount);
     this.hurtFlashTimer = ENEMY_CONFIG.hurtFlashDuration;
+    this.hurtInvincibleTimer = this.hurtInvincibleDuration;
 
     if (this.hp <= 0) {
       this.defeated = true;
       this.defeatTimer = 0;
       this.hurtStunTimer = 0;
+      this.hurtInvincibleTimer = 0;
       this.vx = 0;
       this.vy = 0;
       return true;
     }
 
-    this.hurtStunTimer = ENEMY_CONFIG.hurtStunDuration;
+    this.hurtStunTimer = ENEMY_CONFIG.hurtStunDuration * this.knockbackResist;
     this.onDamaged(knockbackDir, fromStomp);
     return true;
   }
@@ -266,6 +274,9 @@ export abstract class Enemy {
     }
     if (this.hurtStunTimer > 0) {
       this.hurtStunTimer = Math.max(0, this.hurtStunTimer - dt);
+    }
+    if (this.hurtInvincibleTimer > 0) {
+      this.hurtInvincibleTimer = Math.max(0, this.hurtInvincibleTimer - dt);
     }
 
     this.updateBehavior(dt, solids, oneWayPlatforms, context);
@@ -302,12 +313,12 @@ export abstract class Enemy {
   /** 生存ダメージを受けた際のノックバック付与フック */
   protected onDamaged(knockbackDir: -1 | 1, fromStomp = false): void {
     if (fromStomp) {
-      this.vx = knockbackDir * ENEMY_CONFIG.knockbackSpeedX * 0.35;
+      this.vx = knockbackDir * ENEMY_CONFIG.knockbackSpeedX * 0.35 * this.knockbackResist;
       this.vy = this.grounded ? 0 : Math.max(80, this.vy);
       return;
     }
-    this.vx = knockbackDir * ENEMY_CONFIG.knockbackSpeedX;
-    this.vy = ENEMY_CONFIG.knockbackSpeedY;
+    this.vx = knockbackDir * ENEMY_CONFIG.knockbackSpeedX * this.knockbackResist;
+    this.vy = ENEMY_CONFIG.knockbackSpeedY * this.knockbackResist;
     this.grounded = false;
   }
 

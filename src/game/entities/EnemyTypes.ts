@@ -4,6 +4,7 @@ import {
   type Rect,
 } from '../../engine/physics/AABB';
 import { ENEMY_CONFIG } from '../config/constants';
+import { BigBossEnemy, MidBossEnemy } from './BossEnemy';
 import {
   approachValue,
   Enemy,
@@ -436,5 +437,9 @@ export function createEnemy(
       return new JumperEnemy(entityId, { ...data, visual });
     case 'flyer':
       return new FlyerEnemy(entityId, { ...data, visual });
+    case 'mid-boss':
+      return new MidBossEnemy(entityId, { ...data, visual });
+    case 'boss':
+      return new BigBossEnemy(entityId, { ...data, visual });
   }
 }

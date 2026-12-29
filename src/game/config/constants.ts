@@ -207,6 +207,37 @@ export const ENEMY_CONFIG = {
     /** サイン波の角速度 (rad/s) */
     waveAngularSpeed: 3.4,
   },
+
+  /** 4. 中ボス (MidBossEnemy): 突進＆大ジャンプの分かりやすい攻撃サイクル */
+  midBoss: {
+    width: 68,
+    height: 66,
+    hp: 7,
+    chargeSpeed: 235,
+    jumpSpeedX: 165,
+    jumpVelocity: -640,
+    telegraphDuration: 0.55,
+    idleDuration: 0.75,
+    hurtInvincibleDuration: 0.35,
+    knockbackResist: 0.35,
+  },
+
+  /** 5. 大ボス (BigBossEnemy): HP50%以下で怒り第2形態へ移行 */
+  boss: {
+    width: 84,
+    height: 82,
+    hp: 14,
+    chargeSpeed: 260,
+    enragedChargeSpeed: 335,
+    jumpSpeedX: 190,
+    jumpVelocity: -700,
+    telegraphDuration: 0.52,
+    enragedTelegraphDuration: 0.34,
+    idleDuration: 0.68,
+    enragedIdleDuration: 0.42,
+    hurtInvincibleDuration: 0.38,
+    knockbackResist: 0.25,
+  },
 } as const;
 
 /** ステージギミック（トゲ・動く足場・チェックポイント）およびアイテム（ケーキ）の調整パラメータ */
@@ -327,6 +358,8 @@ export const SCORE_CONFIG = {
     patrol: 100,
     flyer: 150,
     jumper: 200,
+    'mid-boss': 800,
+    boss: 2000,
   },
   /** ケーキ取得時のスコア */
   cakeCollect: 50,

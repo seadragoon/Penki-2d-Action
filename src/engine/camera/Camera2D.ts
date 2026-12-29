@@ -14,6 +14,14 @@ export class Camera2D {
   private worldWidth: number;
   private worldHeight: number;
 
+  /** ボス戦アリーナ等で一時的にカメラ移動範囲を固定する境界 */
+  private lockedBounds: {
+    minX: number;
+    maxX: number;
+    minY?: number;
+    maxY?: number;
+  } | null = null;
+
   /** カメラ中心からターゲットを少し先読み/オフセットする量 */
   public offsetX = 0;
   public offsetY = -40;
@@ -36,6 +44,35 @@ export class Camera2D {
   /** 現在カメラシェイク演出中か */
   public get isShaking(): boolean {
     return this.shakeDuration > 0 && this.shakeElapsed < this.shakeDuration;
+  }
+
+  /** ボス戦アリーナ等でカメラ移動範囲が固定中か */
+  public get isLocked(): boolean {
+    return this.lockedBounds !== null;
+  }
+
+  /**
+   * ボス戦アリーナ等の指定ワールド範囲へカメラを固定する。
+   * 指定幅がビューポート幅以下の場合は範囲中央へ固定され、follow() で滑らかにパン移動する。
+   */
+  public lockBounds(
+    minX: number,
+    maxX: number,
+    minY?: number,
+    maxY?: number,
+  ): void {
+    this.lockedBounds = {
+      minX: Math.min(minX, maxX),
+      maxX: Math.max(minX, maxX),
+      minY,
+      maxY,
+    };
+  }
+
+  /** カメラの範囲固定を解除し、ステージ全体の通常追従へ戻す */
+  public unlockBounds(): void {
+    this.lockedBounds = null;
+    this.clamp();
   }
 
   /** 現在のシェイクXオフセット (px) */
@@ -116,13 +153,21 @@ export class Camera2D {
 
   /** 指定ワールド座標へ滑らかに追従し、シェイクも更新する */
   public follow(targetX: number, targetY: number, dt: number, smoothSpeed = 8): void {
-    const desiredX = targetX + this.offsetX - this.viewportWidth * 0.5;
-    const desiredY = targetY + this.offsetY - this.viewportHeight * 0.5;
+    let desiredX = targetX + this.offsetX - this.viewportWidth * 0.5;
+    let desiredY = targetY + this.offsetY - this.viewportHeight * 0.5;
+
+    if (this.lockedBounds) {
+      const { camMinX, camMaxX, camMinY, camMaxY } = this.computeLockedCameraRange();
+      desiredX = Math.max(camMinX, Math.min(camMaxX, desiredX));
+      if (camMinY !== undefined && camMaxY !== undefined) {
+        desiredY = Math.max(camMinY, Math.min(camMaxY, desiredY));
+      }
+    }
 
     const factor = 1 - Math.exp(-smoothSpeed * dt);
     this.x += (desiredX - this.x) * factor;
     this.y += (desiredY - this.y) * factor;
-    this.clamp();
+    this.clampWorldOnly();
     this.updateShake(dt);
   }
 
@@ -134,7 +179,49 @@ export class Camera2D {
     );
   }
 
-  private clamp(): void {
+  private computeLockedCameraRange(): {
+    camMinX: number;
+    camMaxX: number;
+    camMinY?: number;
+    camMaxY?: number;
+  } {
+    const lb = this.lockedBounds!;
+    const worldMaxX = Math.max(0, this.worldWidth - this.viewportWidth);
+    const spanX = lb.maxX - lb.minX;
+    let camMinX: number;
+    let camMaxX: number;
+
+    if (spanX <= this.viewportWidth) {
+      const centered = lb.minX + (spanX - this.viewportWidth) * 0.5;
+      const clamped = Math.max(0, Math.min(worldMaxX, centered));
+      camMinX = clamped;
+      camMaxX = clamped;
+    } else {
+      camMinX = Math.max(0, Math.min(worldMaxX, lb.minX));
+      camMaxX = Math.max(camMinX, Math.min(worldMaxX, lb.maxX - this.viewportWidth));
+    }
+
+    let camMinY: number | undefined;
+    let camMaxY: number | undefined;
+    if (lb.minY !== undefined) {
+      const worldMaxY = Math.max(0, this.worldHeight - this.viewportHeight);
+      const maxYVal = lb.maxY ?? lb.minY;
+      const spanY = Math.max(0, maxYVal - lb.minY);
+      if (spanY <= this.viewportHeight) {
+        const centeredY = lb.minY + (spanY - this.viewportHeight) * 0.5;
+        const clampedY = Math.max(0, Math.min(worldMaxY, centeredY));
+        camMinY = clampedY;
+        camMaxY = clampedY;
+      } else {
+        camMinY = Math.max(0, Math.min(worldMaxY, lb.minY));
+        camMaxY = Math.max(camMinY, Math.min(worldMaxY, maxYVal - this.viewportHeight));
+      }
+    }
+
+    return { camMinX, camMaxX, camMinY, camMaxY };
+  }
+
+  private clampWorldOnly(): void {
     const maxX = Math.max(0, this.worldWidth - this.viewportWidth);
     const maxY = Math.max(0, this.worldHeight - this.viewportHeight);
 
@@ -143,5 +230,18 @@ export class Camera2D {
 
     if (this.y < 0) this.y = 0;
     else if (this.y > maxY) this.y = maxY;
+  }
+
+  private clamp(): void {
+    if (this.lockedBounds) {
+      const { camMinX, camMaxX, camMinY, camMaxY } = this.computeLockedCameraRange();
+      if (this.x < camMinX) this.x = camMinX;
+      else if (this.x > camMaxX) this.x = camMaxX;
+      if (camMinY !== undefined && camMaxY !== undefined) {
+        if (this.y < camMinY) this.y = camMinY;
+        else if (this.y > camMaxY) this.y = camMaxY;
+      }
+    }
+    this.clampWorldOnly();
   }
 }

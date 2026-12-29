@@ -15,6 +15,7 @@ import {
 import { ParticleSystem } from '../../engine/vfx/ParticleSystem';
 import { getBgmIdForTheme } from '../audio/gameSounds';
 import { GIMMICK_CONFIG, PLAYER_CONFIG, SCORE_CONFIG } from '../config/constants';
+import { BigBossEnemy } from '../entities/BossEnemy';
 import { Enemy } from '../entities/Enemy';
 import { createEnemy } from '../entities/EnemyTypes';
 import { FlameBreath } from '../entities/FlameBreath';
@@ -32,8 +33,12 @@ import {
   type StageItemKind,
 } from '../entities/StageItem';
 import { SwordShockwave } from '../entities/SwordShockwave';
-import { isOneWayPlatform, type StageData } from '../level/StageTypes';
-import { STAGES } from '../level/stages';
+import {
+  isOneWayPlatform,
+  type BossArenaData,
+  type StageData,
+} from '../level/StageTypes';
+import { DEBUG_STAGES, STAGES } from '../level/stages';
 import { StageView } from '../level/StageView';
 import { formatHudTime, formatScore, GameHud } from '../ui/GameHud';
 import { GameOverModal, type GameOverAction } from '../ui/GameOverModal';
@@ -93,6 +98,12 @@ type GamePhase =
   | 'stage-clear'
   | 'all-clear-transition';
 
+interface BossArenaRuntimeState {
+  readonly data: BossArenaData;
+  status: 'pending' | 'active' | 'cleared';
+  enemies: Enemy[];
+}
+
 /**
  * 横スクロールアクション本編シーン。
  * - worldContainer: カメラ追従でスクロールするステージ＆ギミック＆アイテム＆エンティティ空間
@@ -108,6 +119,7 @@ export class GameScene extends Scene {
   private readonly enemyLayer = new Container();
   private readonly particles = new ParticleSystem();
   private readonly floatingTexts = new FloatingTextSystem();
+  private readonly arenaBarrierOverlay = new Graphics();
   private readonly debugOverlay = new Graphics();
   private readonly uiContainer = new Container();
 
@@ -133,6 +145,9 @@ export class GameScene extends Scene {
   private flameBreathCounter = 0;
   private enemies: Enemy[] = [];
   private readonly enemyById = new Map<string, Enemy>();
+  private bossArenas: BossArenaRuntimeState[] = [];
+  private activeBossArena: BossArenaRuntimeState | null = null;
+  private arenaAnimTime = 0;
 
   /** 現在のミス復帰地点（初期スポーン地点、または通過済みチェックポイント地点） */
   private activeRespawnPos: { x: number; y: number } = { x: 0, y: 0 };
@@ -226,6 +241,16 @@ export class GameScene extends Scene {
   /** 現在の累計スコア */
   public get currentScore(): number {
     return this.score;
+  }
+
+  /** 現在戦闘中のボスアリーナID（戦闘中でなければ null） */
+  public get activeBossArenaId(): string | null {
+    return this.activeBossArena?.data.id ?? null;
+  }
+
+  /** カメラのスクロールがボスアリーナ等で固定中か */
+  public get isCameraLocked(): boolean {
+    return this.camera.isLocked;
   }
 
   public onEnter(): void {
@@ -414,6 +439,9 @@ export class GameScene extends Scene {
 
     // 3. 敵キャラクター群の移動・AI更新
     this.updateEnemies(dt);
+
+    // 3b. ボス戦アリーナの進入トリガー・封鎖バリア描画・ターゲット全滅判定
+    this.updateBossArenas(dt);
 
     // 4. チェックポイント点灯判定と回復アイテム（ケーキ）取得判定
     this.updateCheckpointsAndItems(dt);
@@ -929,10 +957,17 @@ export class GameScene extends Scene {
 
   /** 敵キャラクター全員の更新と戦闘判定リストの同期を行う */
   private updateEnemies(dt: number): void {
+    const activeBounds = this.activeBossArena
+      ? {
+          minX: this.activeBossArena.data.minX,
+          maxX: this.activeBossArena.data.maxX,
+        }
+      : undefined;
     const context = {
       playerCenterX: this.player.centerX,
       playerCenterY: this.player.centerY,
       hazardRects: this.spikeHazardRects,
+      arenaBounds: activeBounds,
     };
 
     for (const enemy of this.enemies) {
@@ -1106,8 +1141,9 @@ export class GameScene extends Scene {
     resetStageStats: boolean,
     preserveEquipment = false,
   ): void {
-    const safeIndex = ((index % STAGES.length) + STAGES.length) % STAGES.length;
-    const stageData = STAGES[safeIndex];
+    const stagePool = this.isDebugWorldMode ? DEBUG_STAGES : STAGES;
+    const safeIndex = ((index % stagePool.length) + stagePool.length) % stagePool.length;
+    const stageData = stagePool[safeIndex];
     if (!stageData) return;
 
     this.stageIndex = safeIndex;
@@ -1156,6 +1192,7 @@ export class GameScene extends Scene {
       this.player.container,
       this.particles.container,
       this.floatingTexts.container,
+      this.arenaBarrierOverlay,
       this.debugOverlay,
     ]) {
       if (layer.parent === this.worldContainer) {
@@ -1167,6 +1204,7 @@ export class GameScene extends Scene {
     this.stageView = new StageView(this.currentStage);
     this.spawnStageGimmicksAndItems();
     this.spawnStageEnemies();
+    this.initBossArenas();
     this.rebuildActivePlatformLists();
 
     this.worldContainer.addChild(
@@ -1177,9 +1215,11 @@ export class GameScene extends Scene {
       this.player.container,
       this.particles.container,
       this.floatingTexts.container,
+      this.arenaBarrierOverlay,
       this.debugOverlay,
     );
 
+    this.camera.unlockBounds();
     this.camera.setWorldBounds(this.currentStage.width, this.currentStage.height);
     this.player.setWorldBounds({
       minX: 0,
@@ -1224,6 +1264,9 @@ export class GameScene extends Scene {
     this.items = [];
     this.enemies = [];
     this.enemyById.clear();
+    this.bossArenas = [];
+    this.activeBossArena = null;
+    this.arenaBarrierOverlay.clear();
     this.stageHitboxes = [];
     this.stageHurtboxes = [];
   }
@@ -1286,6 +1329,201 @@ export class GameScene extends Scene {
     this.syncStageCombatBoxes();
   }
 
+  /** ステージ定義のボスアリーナ一覧を未突入状態で初期化する */
+  private initBossArenas(): void {
+    this.bossArenas = (this.currentStage.bossArenas ?? []).map((data) => ({
+      data,
+      status: 'pending',
+      enemies: [],
+    }));
+    this.activeBossArena = null;
+    this.arenaAnimTime = 0;
+    this.arenaBarrierOverlay.clear();
+  }
+
+  /** ボス戦アリーナの進入トリガー監視・封鎖バリア描画・全滅クリア判定を行う */
+  private updateBossArenas(dt: number): void {
+    if (this.bossArenas.length === 0) return;
+
+    this.arenaAnimTime += dt;
+
+    if (!this.activeBossArena) {
+      const px = this.player.centerX;
+      for (const arena of this.bossArenas) {
+        if (
+          arena.status === 'pending' &&
+          px >= arena.data.triggerX &&
+          px <= arena.data.maxX
+        ) {
+          this.startBossArena(arena);
+          break;
+        }
+      }
+      return;
+    }
+
+    const active = this.activeBossArena;
+    this.renderArenaBarriers(active.data);
+
+    // アリーナ内のターゲット敵が全員撃破されたらクリア！
+    const anyAlive = active.enemies.some((e) => e.isAlive);
+    if (!anyAlive) {
+      this.clearBossArena(active);
+    }
+  }
+
+  /** ボス戦アリーナを開始し、スクロール固定・移動制限・封鎖バリア・ボス出現を行う */
+  private startBossArena(arena: BossArenaRuntimeState): void {
+    arena.status = 'active';
+    this.activeBossArena = arena;
+
+    this.camera.lockBounds(
+      arena.data.minX,
+      arena.data.maxX,
+      arena.data.lockCameraY,
+      arena.data.lockCameraY,
+    );
+    this.player.setWorldBounds({
+      minX: arena.data.minX,
+      maxX: arena.data.maxX,
+    });
+
+    // ターゲット敵／ボスをスポーン
+    arena.enemies = [];
+    for (let i = 0; i < arena.data.enemies.length; i++) {
+      const spawnData = arena.data.enemies[i]!;
+      const id = `${this.currentStage.id}-arena-${arena.data.id}-enemy-${i + 1}`;
+      const enemy = createEnemy(id, spawnData);
+      arena.enemies.push(enemy);
+      this.enemies.push(enemy);
+      this.enemyById.set(id, enemy);
+      this.enemyLayer.addChild(enemy.container);
+    }
+    this.syncStageCombatBoxes();
+
+    this.game.sound?.playBgm('bgm-boss');
+    this.camera.shake(4.5, 0.24);
+    this.floatingTexts.spawn({
+      text: arena.data.tier === 'boss' ? `👑 ${arena.data.name} 出現!` : `⚔ ${arena.data.name} 出現!`,
+      x: (arena.data.minX + arena.data.maxX) * 0.5,
+      y: Math.max(180, this.player.y - 44),
+      fill: 0xfef08a,
+      strokeColor: 0xbe123c,
+      fontSize: 26,
+      riseSpeed: 32,
+      lifetime: 1.8,
+    });
+    this.renderArenaBarriers(arena.data);
+  }
+
+  /** ボス撃破時にカメラ固定・行動範囲制限・封鎖バリアを解除し、報酬をドロップする */
+  private clearBossArena(arena: BossArenaRuntimeState): void {
+    arena.status = 'cleared';
+    this.activeBossArena = null;
+
+    this.camera.unlockBounds();
+    this.player.setWorldBounds({
+      minX: 0,
+      maxX: this.currentStage.width,
+    });
+    this.arenaBarrierOverlay.clear();
+
+    const centerX = (arena.data.minX + arena.data.maxX) * 0.5;
+    emitCelebrationSparkles(
+      this.particles,
+      centerX,
+      Math.max(160, this.player.centerY - 30),
+      'goal',
+    );
+    this.camera.shake(6.5, 0.32);
+    this.triggerHitstop(0.06);
+    this.game.sound?.playSe('stage-clear');
+    this.game.sound?.playBgm(getBgmIdForTheme(this.currentStage.theme));
+
+    this.floatingTexts.spawn({
+      text: arena.data.tier === 'boss' ? '★ BOSS DEFEATED! ★' : '★ CLEAR! 先へ進めるよ! ★',
+      x: centerX,
+      y: Math.max(180, this.player.y - 44),
+      fill: 0xfef08a,
+      strokeColor: 0x059669,
+      fontSize: 25,
+      riseSpeed: 36,
+      lifetime: 1.8,
+    });
+
+    // 撃破報酬アイテムがあればアリーナ中央付近へ出現させる
+    if (arena.data.rewardItem) {
+      const reward = createStageItem(
+        `${this.currentStage.id}-arena-${arena.data.id}-reward`,
+        {
+          kind: arena.data.rewardItem,
+          x: Math.round(centerX - 15),
+          y: Math.round(this.player.y + this.player.height - 44),
+        },
+      );
+      this.items.push(reward);
+      this.itemLayer.addChild(reward.container);
+    }
+  }
+
+  /** アリーナ左右端の封鎖バリア（光のゲート）を描画する */
+  private renderArenaBarriers(data: BossArenaData): void {
+    const g = this.arenaBarrierOverlay;
+    g.clear();
+    const h = this.currentStage.height;
+    const pulse = 0.55 + Math.sin(this.arenaAnimTime * 9) * 0.2;
+    const color = data.tier === 'boss' ? 0xf43f5e : 0xf59e0b;
+
+    for (const bx of [data.minX, data.maxX - 10]) {
+      g.rect(bx, 0, 10, h).fill({ color, alpha: pulse * 0.48 });
+      g.rect(bx + 3, 0, 4, h).fill({ color: 0xffffff, alpha: pulse * 0.85 });
+    }
+  }
+
+  /** アリーナに紐づく敵エンティティをシーン・レイヤーから完全除去する */
+  private removeArenaEnemies(arena: BossArenaRuntimeState): void {
+    for (const enemy of arena.enemies) {
+      this.enemyById.delete(enemy.entityId);
+      const idx = this.enemies.indexOf(enemy);
+      if (idx >= 0) {
+        this.enemies.splice(idx, 1);
+      }
+      if (enemy.container.parent === this.enemyLayer) {
+        this.enemyLayer.removeChild(enemy.container);
+      }
+      enemy.container.destroy({ children: true });
+    }
+    arena.enemies = [];
+  }
+
+  /**
+   * ミス＆リトライ時のボスアリーナ整理：
+   * - 戦闘中だったアリーナは未突入（pending）に戻して再挑戦できるようにする
+   * - クリア済み、または復帰チェックポイントより左側にあるアリーナは敵を完全除去し、復活させない
+   */
+  private resetActiveBossArenaOnRespawn(): void {
+    if (this.activeBossArena) {
+      const active = this.activeBossArena;
+      this.removeArenaEnemies(active);
+      active.status = 'pending';
+      this.activeBossArena = null;
+      this.arenaBarrierOverlay.clear();
+      this.camera.unlockBounds();
+      this.player.setWorldBounds({
+        minX: 0,
+        maxX: this.currentStage.width,
+      });
+      this.game.sound?.playBgm(getBgmIdForTheme(this.currentStage.theme));
+    }
+
+    for (const arena of this.bossArenas) {
+      if (arena.status === 'cleared' || this.activeRespawnPos.x > arena.data.maxX) {
+        this.removeArenaEnemies(arena);
+        arena.status = 'cleared';
+      }
+    }
+  }
+
   private clearDroppedSwords(): void {
     for (const sword of this.droppedSwords) {
       this.itemLayer.removeChild(sword.container);
@@ -1345,7 +1583,7 @@ export class GameScene extends Scene {
     this.clearDroppedSwords();
     this.clearShockwaves();
     this.clearFlameBreaths();
-    this.clearShockwaves();
+    this.resetActiveBossArenaOnRespawn();
     this.player.spawnAt(
       this.activeRespawnPos.x,
       this.activeRespawnPos.y,
@@ -1664,6 +1902,33 @@ export class GameScene extends Scene {
       debugStateLabel = `${(this.player.state ?? 'idle').toUpperCase()}${atkTag}${surfaceTag}`;
     }
 
+    let bossHud: {
+      name: string;
+      tier: 'mid-boss' | 'boss';
+      hp: number;
+      maxHp: number;
+      enraged?: boolean;
+    } | null = null;
+    if (this.activeBossArena) {
+      let totalHp = 0;
+      let totalMaxHp = 0;
+      let enraged = false;
+      for (const e of this.activeBossArena.enemies) {
+        totalHp += Math.max(0, e.hp);
+        totalMaxHp += Math.max(1, e.maxHp);
+        if (e instanceof BigBossEnemy && e.isEnraged) {
+          enraged = true;
+        }
+      }
+      bossHud = {
+        name: this.activeBossArena.data.name,
+        tier: this.activeBossArena.data.tier,
+        hp: totalHp,
+        maxHp: Math.max(1, totalMaxHp),
+        enraged,
+      };
+    }
+
     this.hud.update(
       {
         stageTitle: `${this.currentStage.name} (${this.stageIndex + 1}/${STAGES.length})`,
@@ -1683,6 +1948,7 @@ export class GameScene extends Scene {
         maxMp: this.player.maxMp,
         mikanPowerRemaining: this.player.mikanPowerRemaining,
         debugStateLabel,
+        bossHud,
       },
       dt,
     );

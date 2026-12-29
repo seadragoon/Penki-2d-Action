@@ -19,6 +19,8 @@ export interface WorldStageNode {
   isFinalStage?: boolean;
   /** 次のノードへ繋がる道のカーブ制御点（見下ろし島マップのうねり道用） */
   pathControlPoint?: { x: number; y: number };
+  /** 次のノードへ繋がる道の見た目（既定 'road'、高台へ登る階段・アスレチックは 'stairs'） */
+  pathStyle?: 'road' | 'stairs';
 }
 
 /** 1つのワールドマップ（1マップ5ステージ構成）の定義 */

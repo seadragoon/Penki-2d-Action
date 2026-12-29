@@ -6,7 +6,36 @@ import type {
   SpikeSpawnData,
   TreasureChestSpawnData,
 } from '../entities/Gimmicks';
-import type { StageItemSpawnData } from '../entities/StageItem';
+import type { StageItemKind, StageItemSpawnData } from '../entities/StageItem';
+
+/** ボス戦アリーナの格（中ボス／大ボス） */
+export type BossArenaTier = 'mid-boss' | 'boss';
+
+/**
+ * スクロール固定＆封鎖ゲート付きボス戦アリーナの構成データ。
+ * プレイヤーが triggerX を越えると minX〜maxX へカメラと移動範囲が固定され、
+ * enemies をすべて撃破するとゲートが開いて先へ進めるようになる。
+ */
+export interface BossArenaData {
+  /** アリーナ識別子 */
+  id: string;
+  /** 中ボスか大ボスか */
+  tier: BossArenaTier;
+  /** HUDおよび登場バナーに表示するボス名 */
+  name: string;
+  /** ボス戦開始トリガーとなるX座標 (px) */
+  triggerX: number;
+  /** アリーナ左端X座標 (px) */
+  minX: number;
+  /** アリーナ右端X座標 (px) */
+  maxX: number;
+  /** 縦スクロールも固定したい場合のカメラ固定Y範囲（任意） */
+  lockCameraY?: number;
+  /** アリーナ内で倒すべき特定の敵・ボス配列 */
+  enemies: EnemySpawnData[];
+  /** 撃破後にアリーナ中央付近へ出現する報酬アイテム（任意） */
+  rewardItem?: StageItemKind;
+}
 
 /** 地形ブロックの見た目種別 */
 export type PlatformKind = 'ground' | 'ice' | 'stone' | 'bridge';
@@ -56,5 +85,6 @@ export interface StageData {
   checkpoints?: CheckpointSpawnData[];
   chests?: TreasureChestSpawnData[];
   items?: StageItemSpawnData[];
+  bossArenas?: BossArenaData[];
   markers?: StageMarker[];
 }

@@ -9,6 +9,8 @@ import type {
 } from '../entities/Gimmicks';
 import type { StageItemKind, StageItemSpawnData } from '../entities/StageItem';
 import type {
+  BossArenaData,
+  BossArenaTier,
   PlatformData,
   PlatformKind,
   StageData,
@@ -75,6 +77,40 @@ export interface TilemapSectionJson {
   grid: readonly string[];
 }
 
+/** JSON 内でボスアリーナのターゲット敵を指定する定義 */
+export interface TilemapBossArenaEnemyJson {
+  kind: EnemyKind;
+  /** アリーナ左端からのタイル列オフセット（省略時はアリーナ右側寄り） */
+  colOffset?: number;
+  /** タイル行番号（省略時は地面の直上付近） */
+  row?: number;
+  /** 直接 px 指定 */
+  x?: number;
+  y?: number;
+  maxHp?: number;
+  initialFacing?: 1 | -1;
+}
+
+/** JSON 内でスクロール固定ボスアリーナを定義する形式 */
+export interface TilemapBossArenaJson {
+  id: string;
+  tier: BossArenaTier;
+  name: string;
+  /** `sections` 形式の場合、指定セクションの範囲全体をアリーナにする */
+  sectionIndex?: number;
+  /** タイル列での範囲指定 */
+  minCol?: number;
+  maxCol?: number;
+  triggerCol?: number;
+  /** 直接 px での範囲指定 */
+  minX?: number;
+  maxX?: number;
+  triggerX?: number;
+  lockCameraY?: number;
+  enemies: readonly TilemapBossArenaEnemyJson[];
+  rewardItem?: StageItemKind;
+}
+
 export interface TilemapStageJson {
   id: string;
   name: string;
@@ -99,13 +135,14 @@ export interface TilemapStageJson {
   /** マーカーを使わず座標を直接上書きしたい場合のオプション */
   spawnOverride?: { x: number; y: number };
   goalOverride?: { x: number; y: number; width?: number; height?: number };
-  /** 座標や個別パラメータを直接指定して追加する敵・ギミック・アイテム定義 */
+  /** 座標や個別パラメータを直接指定して追加する敵・ギミック・アイテム・ボスアリーナ定義 */
   enemies?: readonly EnemySpawnData[];
   spikes?: readonly SpikeSpawnData[];
   movingPlatforms?: readonly MovingPlatformSpawnData[];
   checkpoints?: readonly CheckpointSpawnData[];
   chests?: readonly TreasureChestSpawnData[];
   items?: readonly StageItemSpawnData[];
+  bossArenas?: readonly TilemapBossArenaJson[];
 }
 
 export type TileCellSemantics =
@@ -295,6 +332,8 @@ export function parseTilemapStage(raw: TilemapStageJson): StageData {
   // 2. 隣接する同一種別タイルを矩形結合（Greedy Meshing）して PlatformData[] を生成
   const platforms = mergePlatformTiles(matrix, rows, cols, tileSize);
 
+  const bossArenas = resolveBossArenas(raw, cols, rows, tileSize);
+
   return {
     id: raw.id,
     name: raw.name,
@@ -312,8 +351,88 @@ export function parseTilemapStage(raw: TilemapStageJson): StageData {
     checkpoints,
     chests,
     items,
+    bossArenas,
     markers,
   };
+}
+
+/** JSON 内の bossArenas 定義（sectionIndex / 列指定 / px指定）を BossArenaData へ解決する */
+function resolveBossArenas(
+  raw: TilemapStageJson,
+  totalCols: number,
+  totalRows: number,
+  tileSize: number,
+): BossArenaData[] {
+  if (!raw.bossArenas || raw.bossArenas.length === 0) return [];
+
+  // 各セクションの開始列と幅を事前計算
+  const sectionRanges: Array<{ startCol: number; cols: number }> = [];
+  if (raw.sections) {
+    let cursor = 0;
+    for (const sec of raw.sections) {
+      const secCols = sec.grid[0]?.length ?? 0;
+      sectionRanges.push({ startCol: cursor, cols: secCols });
+      cursor += secCols;
+    }
+  }
+
+  return raw.bossArenas.map((arena) => {
+    let minX = arena.minX ?? 0;
+    let maxX = arena.maxX ?? totalCols * tileSize;
+
+    if (arena.sectionIndex !== undefined && sectionRanges[arena.sectionIndex]) {
+      const range = sectionRanges[arena.sectionIndex]!;
+      minX = range.startCol * tileSize;
+      maxX = (range.startCol + range.cols) * tileSize;
+    } else if (arena.minCol !== undefined && arena.maxCol !== undefined) {
+      minX = arena.minCol * tileSize;
+      maxX = arena.maxCol * tileSize;
+    }
+
+    const triggerX =
+      arena.triggerX ??
+      (arena.triggerCol !== undefined
+        ? arena.triggerCol * tileSize
+        : minX + Math.min(180, (maxX - minX) * 0.2));
+
+    const minColResolved = Math.round(minX / tileSize);
+    const spanCols = Math.max(1, Math.round((maxX - minX) / tileSize));
+    const defaultRow = Math.max(0, totalRows - 6);
+
+    const resolvedEnemies: EnemySpawnData[] = arena.enemies.map((e, idx) => {
+      if (e.x !== undefined && e.y !== undefined) {
+        return {
+          kind: e.kind,
+          x: e.x,
+          y: e.y,
+          maxHp: e.maxHp,
+          initialFacing: e.initialFacing ?? -1,
+        };
+      }
+      const col =
+        minColResolved +
+        (e.colOffset ?? Math.max(2, Math.floor(spanCols * 0.72) - idx * 3));
+      const row = e.row ?? defaultRow;
+      const base = createEnemySpawnFromCell(e.kind, col, row, tileSize);
+      return {
+        ...base,
+        maxHp: e.maxHp ?? base.maxHp,
+        initialFacing: e.initialFacing ?? -1,
+      };
+    });
+
+    return {
+      id: arena.id,
+      tier: arena.tier,
+      name: arena.name,
+      triggerX,
+      minX,
+      maxX,
+      lockCameraY: arena.lockCameraY,
+      enemies: resolvedEnemies,
+      rewardItem: arena.rewardItem,
+    };
+  });
 }
 
 /** 横方向に連続するトゲ記号 ('^') を1つのトゲベッドに結合する */
@@ -386,7 +505,14 @@ function createEnemySpawnFromCell(
     };
   }
 
-  const size = kind === 'jumper' ? ENEMY_CONFIG.jumper : ENEMY_CONFIG.patrol;
+  const size =
+    kind === 'boss'
+      ? ENEMY_CONFIG.boss
+      : kind === 'mid-boss'
+        ? ENEMY_CONFIG.midBoss
+        : kind === 'jumper'
+          ? ENEMY_CONFIG.jumper
+          : ENEMY_CONFIG.patrol;
   return {
     kind,
     x: Math.round(col * tileSize + (tileSize - size.width) * 0.5),

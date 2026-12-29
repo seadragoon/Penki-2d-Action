@@ -30,6 +30,14 @@ export interface GameHudState {
   mikanPowerRemaining?: number;
   /** F2デバッグON時などに表示するプレイヤー状態タグ */
   debugStateLabel?: string | null;
+  /** ボス戦アリーナ戦闘中のみ表示するボス専用HPバー状態 */
+  bossHud?: {
+    name: string;
+    tier: 'mid-boss' | 'boss';
+    hp: number;
+    maxHp: number;
+    enraged?: boolean;
+  } | null;
 }
 
 interface HeartSlot {
@@ -110,6 +118,14 @@ export class GameHud {
   private readonly mikanBuffContainer = new Container();
   private readonly mikanBuffGauge = new Graphics();
   private readonly mikanBuffTimeText: Text;
+
+  /** ボス戦中のみ表示されるボス専用HPゲージ（画面上部中央） */
+  private readonly bossHudContainer = new Container();
+  private readonly bossHudBg = new Graphics();
+  private readonly bossHudBar = new Graphics();
+  private readonly bossNameText: Text;
+  private readonly bossHpText: Text;
+  private bossDisplayRatio = 1;
 
   private animTime = 0;
 
@@ -380,6 +396,40 @@ export class GameHud {
       this.mikanBuffTimeText,
     );
 
+    // ボス戦専用 HP ゲージ（画面上部中央・スマホ仮想パッドにも被らない位置）
+    this.bossHudContainer.position.set(370, 108);
+    this.bossHudContainer.visible = false;
+
+    this.bossNameText = new Text({
+      text: '',
+      style: new TextStyle({
+        fontFamily: 'sans-serif',
+        fontSize: 13.5,
+        fontWeight: 'bold',
+        fill: 0xfef08a,
+      }),
+    });
+    this.bossNameText.position.set(16, 6);
+
+    this.bossHpText = new Text({
+      text: '',
+      style: new TextStyle({
+        fontFamily: 'monospace',
+        fontSize: 12.5,
+        fontWeight: 'bold',
+        fill: 0xf8fafc,
+      }),
+    });
+    this.bossHpText.anchor.set(1, 0);
+    this.bossHpText.position.set(524, 7);
+
+    this.bossHudContainer.addChild(
+      this.bossHudBg,
+      this.bossHudBar,
+      this.bossNameText,
+      this.bossHpText,
+    );
+
     this.view.addChild(
       leftCard,
       this.livesBadgeContainer,
@@ -398,6 +448,7 @@ export class GameHud {
       this.timeValueText,
       this.pauseBtn.view,
       this.mikanBuffContainer,
+      this.bossHudContainer,
     );
   }
 
@@ -511,6 +562,83 @@ export class GameHud {
       state.maxMp ?? 10,
       dt,
     );
+
+    // 10. ボス専用HPゲージの更新
+    this.updateBossHud(state.bossHud ?? null, dt);
+  }
+
+  private updateBossHud(
+    bossHud: GameHudState['bossHud'],
+    dt: number,
+  ): void {
+    if (!bossHud) {
+      this.bossHudContainer.visible = false;
+      this.bossDisplayRatio = 1;
+      return;
+    }
+
+    this.bossHudContainer.visible = true;
+    const safeMax = Math.max(1, bossHud.maxHp);
+    const clampedHp = Math.max(0, Math.min(safeMax, bossHud.hp));
+    const targetRatio = clampedHp / safeMax;
+
+    if (dt > 0) {
+      this.bossDisplayRatio += (targetRatio - this.bossDisplayRatio) * Math.min(1, dt * 10);
+    } else {
+      this.bossDisplayRatio = targetRatio;
+    }
+
+    const badge =
+      bossHud.tier === 'boss'
+        ? bossHud.enraged
+          ? '🔥👑 BOSS'
+          : '👑 BOSS'
+        : '⚔ MID BOSS';
+    this.bossNameText.text = `${badge}  ${bossHud.name}`;
+    this.bossHpText.text = `${clampedHp} / ${safeMax}`;
+
+    const borderColor = bossHud.enraged
+      ? 0xf43f5e
+      : bossHud.tier === 'boss'
+        ? 0xfacc15
+        : 0xf472b6;
+    const fillColor = bossHud.enraged
+      ? 0xef4444
+      : bossHud.tier === 'boss'
+        ? 0xe11d48
+        : 0xec4899;
+
+    this.bossHudBg.clear();
+    this.bossHudBg
+      .roundRect(0, 0, 540, 46, 14)
+      .fill({ color: 0x0f172a, alpha: 0.86 })
+      .stroke({ color: borderColor, width: 2.5 });
+
+    const barX = 16;
+    const barY = 27;
+    const barW = 508;
+    const barH = 11;
+
+    this.bossHudBar.clear();
+    this.bossHudBar
+      .roundRect(barX, barY, barW, barH, 5)
+      .fill({ color: 0x334155, alpha: 0.9 });
+
+    // 追従ディレイバー（白〜オレンジ）
+    const delayedW = Math.max(0, barW * Math.max(targetRatio, this.bossDisplayRatio));
+    if (delayedW > 1) {
+      this.bossHudBar
+        .roundRect(barX, barY, delayedW, barH, 5)
+        .fill({ color: 0xfde047, alpha: 0.75 });
+    }
+
+    // 実HPバー
+    const fillW = Math.max(0, barW * targetRatio);
+    if (fillW > 1) {
+      this.bossHudBar
+        .roundRect(barX, barY, fillW, barH, 5)
+        .fill(fillColor);
+    }
   }
 
   private updateMpGauge(

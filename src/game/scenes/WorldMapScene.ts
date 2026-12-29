@@ -734,26 +734,81 @@ export class WorldMapScene extends Scene {
     g.ellipse(425, 420, 115, 58).fill({ color: meadowPatch, alpha: 0.55 });
     g.ellipse(760, 240, 125, 54).fill({ color: isStarry ? 0xa78bfa : 0xfce7f3, alpha: 0.55 });
 
-    // 5. お城が建つ北東（1-5）の少し高い雲の台地（高台表現）
-    g.ellipse(825, 250, 96, 44).fill({ color: cliffSideColor, alpha: 0.7 });
-    g.ellipse(825, 240, 92, 40)
-      .fill(isStarry ? 0xf3e8ff : 0xffffff)
-      .stroke({ color: outlineColor, width: 2.5 });
+    // 5. お城が建つ北東（1-5）の高い「雲の断崖高台」（立体的な段差＆崖の側面＋下の島への影）
+    const plateauX = 795;
+    const plateauTopY = 202;
+    const plateauRx = 122;
+    const plateauRy = 46;
+    const plateauCliffH = 54;
+
+    // 高台が下の雲の大地へ落とす影
+    g.ellipse(
+      plateauX,
+      plateauTopY + plateauCliffH + 14,
+      plateauRx + 10,
+      plateauRy * 0.85,
+    ).fill({ color: shadowColor, alpha: 0.24 });
+
+    // 高台の立体的な断崖側面（縦にせり上がる雲の壁）
+    g.roundRect(
+      plateauX - plateauRx - 2,
+      plateauTopY,
+      (plateauRx + 2) * 2,
+      plateauCliffH + plateauRy * 0.45,
+      36,
+    ).fill(outlineColor);
+    g.roundRect(
+      plateauX - plateauRx + 1,
+      plateauTopY,
+      (plateauRx - 1) * 2,
+      plateauCliffH + plateauRy * 0.36,
+      34,
+    ).fill(cliffDeepColor);
+    g.ellipse(
+      plateauX,
+      plateauTopY + plateauCliffH * 0.55,
+      plateauRx - 2,
+      plateauRy * 0.85,
+    ).fill(cliffSideColor);
+
+    // 崖の側面に縦の立体ハイライト筋
+    for (const sx of [-70, -24, 24, 70]) {
+      g.roundRect(plateauX + sx - 4, plateauTopY + 18, 8, plateauCliffH - 12, 4).fill({
+        color: surfaceBase,
+        alpha: 0.25,
+      });
+    }
+
+    // 高台の上面（雲のテラス＋パステル縁取り）
+    g.ellipse(plateauX, plateauTopY, plateauRx + 3, plateauRy + 3).fill(outlineColor);
+    g.ellipse(plateauX, plateauTopY, plateauRx, plateauRy).fill(
+      isStarry ? 0xf3e8ff : 0xffffff,
+    );
+    g.ellipse(plateauX, plateauTopY + 2, plateauRx * 0.86, plateauRy * 0.74).fill({
+      color: isStarry ? 0xd8b4fe : 0xfce7f3,
+      alpha: 0.45,
+    });
+
+    // 1-4 付近の中腹テラス（高台へ登るアスレチックの足場）
+    g.ellipse(585, 338, 66, 26).fill({ color: cliffDeepColor, alpha: 0.45 });
+    g.ellipse(585, 328, 64, 25)
+      .fill(surfaceBase)
+      .stroke({ color: outlineColor, width: 2.2 });
 
     // 6. 島の上のジオラマ装飾（ヨッシーアイランド風の可愛い丘・雲の塔・おうち・看板）
     // 左側のぽっこり雲の丘（かわいい縦目つき）
-    this.drawCuteCloudHill(g, 285, 350, 44, 34, isStarry);
-    this.drawCuteCloudHill(g, 415, 250, 32, 54, isStarry);
-    this.drawCuteCloudHill(g, 458, 266, 26, 40, isStarry);
+    this.drawCuteCloudHill(g, 285, 355, 44, 34, isStarry);
+    this.drawCuteCloudHill(g, 415, 255, 32, 54, isStarry);
+    this.drawCuteCloudHill(g, 458, 270, 26, 40, isStarry);
 
     // 中央のふわふわ丘群（道の内側のランドマーク）
-    this.drawCuteCloudHill(g, 640, 385, 28, 48, isStarry);
-    this.drawCuteCloudHill(g, 682, 398, 24, 34, isStarry);
-    this.drawCuteCloudHill(g, 520, 395, 22, 22, isStarry);
+    this.drawCuteCloudHill(g, 675, 402, 26, 42, isStarry);
+    this.drawCuteCloudHill(g, 718, 412, 22, 30, isStarry);
+    this.drawCuteCloudHill(g, 505, 405, 22, 22, isStarry);
 
     // 右奥の小さな雲の山
-    this.drawCuteCloudHill(g, 938, 305, 26, 46, isStarry);
-    this.drawCuteCloudHill(g, 968, 348, 22, 24, isStarry);
+    this.drawCuteCloudHill(g, 946, 315, 26, 44, isStarry);
+    this.drawCuteCloudHill(g, 974, 355, 20, 24, isStarry);
 
     // スタート地点（1-1付近）の小さなおうち（青い屋根のペンギンハウス）
     const hx = 435;
@@ -835,6 +890,54 @@ export class WorldMapScene extends Scene {
           x: inv * inv * a.x + 2 * inv * t * cp.x + t * t * b.x,
           y: inv * inv * a.y + 2 * inv * t * cp.y + t * t * b.y,
         });
+      }
+
+      // 高台へ登るアスレチック階段（pathStyle === 'stairs'）
+      if (a.pathStyle === 'stairs') {
+        const stairOutline = 0x1e293b;
+        const railColor = unlocked ? 0xf59e0b : 0x94a3b8;
+        const rungColor = unlocked ? 0xfef08a : 0xe2e8f0;
+        const stepCount = 11;
+
+        // 階段の両サイドのレール
+        for (const side of [-1, 1]) {
+          for (let s = 0; s < steps; s++) {
+            const p0 = points[s]!;
+            const p1 = points[s + 1]!;
+            const dx = p1.x - p0.x;
+            const dy = p1.y - p0.y;
+            const len = Math.hypot(dx, dy) || 1;
+            const nx = (-dy / len) * 11 * side;
+            const ny = (dx / len) * 11 * side;
+            g.moveTo(p0.x + nx, p0.y + ny)
+              .lineTo(p1.x + nx, p1.y + ny)
+              .stroke({ color: stairOutline, width: 5, alpha: unlocked ? 0.92 : 0.45 });
+            g.moveTo(p0.x + nx, p0.y + ny)
+              .lineTo(p1.x + nx, p1.y + ny)
+              .stroke({ color: railColor, width: 2.5, alpha: unlocked ? 1 : 0.55 });
+          }
+        }
+
+        // アスレチックの段板（横木ステップ）を一定間隔で配置
+        for (let k = 1; k < stepCount; k++) {
+          const idx = Math.min(steps - 1, Math.round((k / stepCount) * steps));
+          const p0 = points[idx]!;
+          const p1 = points[Math.min(steps, idx + 1)]!;
+          const dx = p1.x - p0.x;
+          const dy = p1.y - p0.y;
+          const len = Math.hypot(dx, dy) || 1;
+          const nx = (-dy / len) * 11;
+          const ny = (dx / len) * 11;
+
+          // 段板の影＋本体（アスレチックのはしご／階段感）
+          g.moveTo(p0.x - nx, p0.y - ny + 2)
+            .lineTo(p0.x + nx, p0.y + ny + 2)
+            .stroke({ color: stairOutline, width: 7.5, alpha: unlocked ? 0.85 : 0.4 });
+          g.moveTo(p0.x - nx, p0.y - ny)
+            .lineTo(p0.x + nx, p0.y + ny)
+            .stroke({ color: rungColor, width: 4.5, alpha: unlocked ? 1 : 0.65 });
+        }
+        continue;
       }
 
       // 道の外枠（濃い輪郭）
