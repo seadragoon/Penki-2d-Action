@@ -275,7 +275,7 @@ describe('シーン遷移フロー（TitleScene → WorldMapScene → GameScene 
     pressAction(inp, scenes, 'nextStage');
 
     expect(scenes.activeScene).toBeInstanceOf(ResultScene);
-    expect(finalStage.id).toBe('stage-2');
+    expect(finalStage.id).toBe('1-5');
 
     // ResultScene で右キー（タイトルへもどる選択）→ 決定で TitleScene へ遷移
     pressAction(inp, scenes, 'right');

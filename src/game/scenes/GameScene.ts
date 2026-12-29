@@ -955,6 +955,23 @@ export class GameScene extends Scene {
     }
   }
 
+  /** ボス戦中にアリーナ外の雑魚敵を一時隔離（更新停止・非表示・判定除外）すべきか判定する */
+  private isNonArenaEnemySuspended(enemy: Enemy): boolean {
+    return (
+      this.activeBossArena !== null &&
+      !this.activeBossArena.enemies.includes(enemy)
+    );
+  }
+
+  /** ボス戦終了・中断時に一時隔離していた非アリーナ敵の表示を復元する */
+  private restoreSuspendedNonArenaEnemies(): void {
+    for (const enemy of this.enemies) {
+      if (!enemy.isRemoved) {
+        enemy.container.visible = true;
+      }
+    }
+  }
+
   /** 敵キャラクター全員の更新と戦闘判定リストの同期を行う */
   private updateEnemies(dt: number): void {
     const activeBounds = this.activeBossArena
@@ -971,6 +988,9 @@ export class GameScene extends Scene {
     };
 
     for (const enemy of this.enemies) {
+      if (this.isNonArenaEnemySuspended(enemy)) {
+        continue;
+      }
       const wasAlive = enemy.isAlive;
       enemy.fixedUpdate(
         dt,
@@ -1000,7 +1020,7 @@ export class GameScene extends Scene {
     }
 
     for (const enemy of this.enemies) {
-      if (!enemy.isAlive) continue;
+      if (!enemy.isAlive || this.isNonArenaEnemySuspended(enemy)) continue;
       this.stageHurtboxes.push(enemy.hurtbox);
       for (const hb of enemy.getActiveHitboxes()) {
         this.stageHitboxes.push(hb);
@@ -1388,6 +1408,11 @@ export class GameScene extends Scene {
       maxX: arena.data.maxX,
     });
 
+    // ボス戦に集中できるよう、既存の雑魚敵は一時非表示・判定無効・更新停止にする
+    for (const existingEnemy of this.enemies) {
+      existingEnemy.container.visible = false;
+    }
+
     // ターゲット敵／ボスをスポーン
     arena.enemies = [];
     for (let i = 0; i < arena.data.enemies.length; i++) {
@@ -1420,6 +1445,7 @@ export class GameScene extends Scene {
   private clearBossArena(arena: BossArenaRuntimeState): void {
     arena.status = 'cleared';
     this.activeBossArena = null;
+    this.restoreSuspendedNonArenaEnemies();
 
     this.camera.unlockBounds();
     this.player.setWorldBounds({
@@ -1507,6 +1533,7 @@ export class GameScene extends Scene {
       this.removeArenaEnemies(active);
       active.status = 'pending';
       this.activeBossArena = null;
+      this.restoreSuspendedNonArenaEnemies();
       this.arenaBarrierOverlay.clear();
       this.camera.unlockBounds();
       this.player.setWorldBounds({
@@ -1706,7 +1733,9 @@ export class GameScene extends Scene {
       this.game.touch.setGameplayControlsVisible(false);
       this.game.input.clearAll();
 
-      this.nextStageBtn.setLabel('マップへもどる ▶');
+      this.nextStageBtn.setLabel(
+        unlockedNextWorldId ? 'マップ2へすすむ ▶' : 'マップへもどる ▶',
+      );
       this.clearModalTitle.text = this.isDebugWorldMode
         ? `🛠  DEBUG ${node.label} CLEAR!  🛠`
         : unlockedNextWorldId
@@ -1828,7 +1857,9 @@ export class GameScene extends Scene {
         saveManager: this.saveMgr,
         unlockNotice: this.pendingUnlockNotice,
         enableDebugWorld: this.enableDebugWorld,
-        initialWorldId: this.isDebugWorldMode ? DEBUG_WORLD_ID : undefined,
+        initialWorldId: this.isDebugWorldMode
+          ? DEBUG_WORLD_ID
+          : this.worldSaveData.currentWorldId,
       }),
     );
   }

@@ -186,25 +186,21 @@ describe('parseTilemapStage（タイルマップローダー）', () => {
   });
 });
 
-describe('本番ステージデータ（STAGES: stage1.json / stage2.json）の整合性検証', () => {
-  it('全ステージのスポーン地点がソリッド地形にめり込んでおらず、ゴール直下に足場が存在する', () => {
-    expect(STAGES.length).toBeGreaterThanOrEqual(2);
+describe('本番ステージデータ（STAGES: 1-1〜1-5）の整合性検証', () => {
+  it('全ステージのスポーン地点がソリッド地形にめり込んでおらず、ゴール・宝箱・チェックポイント直下に足場が存在する', () => {
+    expect(STAGES).toHaveLength(5);
 
     for (const stage of STAGES) {
-      expect(stage.width).toBeGreaterThanOrEqual(4000);
-      expect(stage.height).toBeGreaterThanOrEqual(720);
+      expect(stage.width).toBeGreaterThanOrEqual(8000);
+      expect(stage.height).toBeGreaterThanOrEqual(800);
 
       const solids = stage.platforms.filter((p) => !isOneWayPlatform(p));
       const oneWays = stage.platforms.filter((p) => isOneWayPlatform(p));
       expect(solids.length).toBeGreaterThan(0);
       expect(oneWays.length).toBeGreaterThan(0);
-      expect((stage.spikes ?? []).length).toBeGreaterThan(0);
-      expect((stage.movingPlatforms ?? []).length).toBeGreaterThan(0);
       expect((stage.checkpoints ?? []).length).toBeGreaterThan(0);
       expect((stage.chests ?? []).length).toBeGreaterThan(0);
-      expect((stage.items ?? []).some((it) => it.kind === 'cake')).toBe(true);
-      expect((stage.items ?? []).some((it) => it.kind === 'mikan')).toBe(true);
-      expect((stage.items ?? []).some((it) => it.kind === 'doctor-yellow')).toBe(true);
+      expect((stage.items ?? []).filter((it) => it.kind === 'cake')).toHaveLength(2);
 
       // 宝箱のすぐ足元にソリッド床が存在すること
       for (const ch of stage.chests ?? []) {

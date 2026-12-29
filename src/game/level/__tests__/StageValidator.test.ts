@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import debugStage1Json from '../data/debug/debug-stage1.json';
 import debugStage2Json from '../data/debug/debug-stage2.json';
+import { WORLD1_STAGE_JSONS } from '../stages';
 import { validateTilemapStageJson } from '../StageValidator';
 import {
   composeSectionsToGrid,
@@ -129,5 +130,51 @@ describe('sections 横連結 ＆ StageValidator（自動ステージ品質チェ
     const res2 = validateTilemapStageJson(debugStage2Json as TilemapStageJson);
     expect(res1.valid).toBe(true);
     expect(res2.valid).toBe(true);
+  });
+
+  it('マップ1（ふわふわランド: 1-1〜1-5）の全ステージがガイドの品質基準とアイテム制約を満たす', () => {
+    expect(WORLD1_STAGE_JSONS).toHaveLength(5);
+
+    for (const raw of WORLD1_STAGE_JSONS) {
+      const res = validateTilemapStageJson(raw, {
+        forbiddenItems: ['sword', 'chili'],
+        minCakes: 2,
+        maxCakes: 2,
+      });
+      expect(res.errors, `${raw.id} のバリデーションエラー`).toEqual([]);
+      expect(res.valid).toBe(true);
+      expect(res.summary.sectionCount).toBeGreaterThanOrEqual(8);
+      expect(res.summary.cols).toBeGreaterThanOrEqual(200);
+      expect(res.summary.chestContents.length).toBeGreaterThanOrEqual(1);
+    }
+
+    // 1-1: みかん未登場・20行
+    const s1 = validateTilemapStageJson(WORLD1_STAGE_JSONS[0]!);
+    expect(s1.summary.rows).toBe(20);
+    expect(s1.summary.itemCounts.mikan).toBe(0);
+    expect(s1.summary.chestContents).toEqual(['doctor-yellow']);
+
+    // 1-2: みかんチュートリアルあり・20行
+    const s2 = validateTilemapStageJson(WORLD1_STAGE_JSONS[1]!);
+    expect(s2.summary.rows).toBe(20);
+    expect(s2.summary.itemCounts.mikan).toBe(1);
+    expect(s2.summary.chestContents).toEqual(['doctor-yellow']);
+
+    // 1-3: 中ボスアリーナあり・宝箱(みかん)
+    const s3Stage = parseTilemapStage(WORLD1_STAGE_JSONS[2]!);
+    expect(s3Stage.bossArenas).toHaveLength(1);
+    expect(s3Stage.bossArenas?.[0]?.tier).toBe('mid-boss');
+    expect(s3Stage.chests?.map((c) => c.contents)).toEqual(['mikan']);
+
+    // 1-4: 縦＋横スクロール（32行）・宝箱(1UP)
+    const s4 = validateTilemapStageJson(WORLD1_STAGE_JSONS[3]!);
+    expect(s4.summary.rows).toBe(32);
+    expect(s4.summary.chestContents).toEqual(['doctor-yellow']);
+
+    // 1-5: お城・大ボスアリーナあり・宝箱(みかん)
+    const s5Stage = parseTilemapStage(WORLD1_STAGE_JSONS[4]!);
+    expect(s5Stage.bossArenas).toHaveLength(1);
+    expect(s5Stage.bossArenas?.[0]?.tier).toBe('boss');
+    expect(s5Stage.chests?.map((c) => c.contents)).toEqual(['mikan']);
   });
 });

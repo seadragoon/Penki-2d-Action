@@ -259,4 +259,82 @@ describe('ボス戦システム（Camera2D ロック・BossEnemy・ボスアリ�
     scenes.fixedUpdate(1 / 60);
     expect(scene.activeBossArenaId).toBe('debug-big-boss');
   });
+
+  it('1-3 中ボス戦の開始中は既存の雑魚敵が一時非表示・更新停止・当たり判定除外され、撃破後に復元される', () => {
+    const stage = new Container();
+    const scenes = new SceneManager(stage);
+    input = new InputManager(DEFAULT_KEY_BINDINGS);
+    sound = new SoundManager();
+    registerDefaultGameSounds(sound);
+
+    const mockGame = {
+      width: SCREEN_WIDTH,
+      height: SCREEN_HEIGHT,
+      input,
+      sound,
+      scenes,
+      touch: {
+        isTouchDevice: false,
+        isPortraitBlocked: false,
+        setGameplayControlsVisible: () => {},
+      },
+    } as unknown as Game;
+
+    // STAGES[2] = 1-3 にじいろジャンプ台
+    const scene = new GameScene(mockGame, 2, {
+      saveData: createInitialSaveData(),
+      worldId: 'world-1',
+      stageNodeId: '1-3',
+      isNewGameSession: true,
+    });
+    scenes.changeScene(scene);
+
+    const internals = scene as unknown as {
+      player: { x: number; y: number };
+      enemies: Array<{
+        entityId: string;
+        x: number;
+        container: { visible: boolean };
+        isAlive: boolean;
+        hp: number;
+        takeDamage: (dmg: number, dir: 1 | -1) => boolean;
+      }>;
+      stageHurtboxes: Array<{ entityId: string }>;
+      bossArenas: Array<{ data: { id: string; triggerX: number } }>;
+      activeBossArena: { enemies: Array<{ entityId: string; hp: number; takeDamage: (dmg: number, dir: 1 | -1) => boolean }> } | null;
+    };
+
+    const nonArenaEnemiesBefore = internals.enemies.filter((e) => e.isAlive);
+    expect(nonArenaEnemiesBefore.length).toBeGreaterThan(0);
+    const sampleEnemy = nonArenaEnemiesBefore[0]!;
+
+    // 1-3 中ボスアリーナへ進入
+    const triggerX = internals.bossArenas[0]!.data.triggerX;
+    internals.player.x = triggerX + 40;
+    scenes.fixedUpdate(1 / 60);
+    expect(scene.activeBossArenaId).toBe('w1-3-midboss');
+    const sampleXAtArenaStart = sampleEnemy.x;
+
+    // 既存の雑魚敵はすべて非表示＆Hurtbox（当たり判定）から除外され、更新も停止している
+    for (const enemy of nonArenaEnemiesBefore) {
+      expect(enemy.container.visible).toBe(false);
+    }
+    const bossIds = new Set(internals.activeBossArena!.enemies.map((e) => e.entityId));
+    expect(internals.stageHurtboxes.every((hb) => bossIds.has(hb.entityId))).toBe(true);
+
+    // 数フレーム進めても雑魚敵は一切動かない
+    for (let i = 0; i < 10; i++) {
+      scenes.fixedUpdate(1 / 60);
+    }
+    expect(sampleEnemy.x).toBe(sampleXAtArenaStart);
+
+    // 中ボス撃破後は雑魚敵の表示が復元される
+    const midBoss = internals.activeBossArena!.enemies[0]!;
+    midBoss.takeDamage(midBoss.hp, 1);
+    for (let i = 0; i < 6; i++) {
+      scenes.fixedUpdate(1 / 60);
+    }
+    expect(scene.activeBossArenaId).toBeNull();
+    expect(sampleEnemy.container.visible).toBe(true);
+  });
 });

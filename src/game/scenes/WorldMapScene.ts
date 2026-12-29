@@ -264,15 +264,23 @@ export class WorldMapScene extends Scene {
     }
 
     // マップ1クリア後は上下キーでワールド切替も可能
+    let handledWorldCycle = false;
     if (this.isWorldSelectVisible) {
       if (input.isJustPressed('up')) {
         this.cycleWorld(-1);
+        handledWorldCycle = true;
       } else if (input.isJustPressed('down')) {
         this.cycleWorld(1);
+        handledWorldCycle = true;
       }
     }
 
-    if (input.isJustPressed('confirm') || input.isJustPressed('jump')) {
+    // 上キー（KeyW / ArrowUp）は jump アクションにも割り当てられているため、ワールド切替時の同時誤爆を防ぐ
+    if (
+      !handledWorldCycle &&
+      (input.isJustPressed('confirm') ||
+        (input.isJustPressed('jump') && !input.isJustPressed('up')))
+    ) {
       this.challengeSelectedStage();
     }
   }

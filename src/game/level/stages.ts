@@ -1,6 +1,11 @@
 import debugBossJson from './data/debug/debug-boss.json';
 import debugStage1Json from './data/debug/debug-stage1.json';
 import debugStage2Json from './data/debug/debug-stage2.json';
+import stage1_1Json from './data/world1/stage-1-1.json';
+import stage1_2Json from './data/world1/stage-1-2.json';
+import stage1_3Json from './data/world1/stage-1-3.json';
+import stage1_4Json from './data/world1/stage-1-4.json';
+import stage1_5Json from './data/world1/stage-1-5.json';
 import type { StageData } from './StageTypes';
 import { parseTilemapStage, type TilemapStageJson } from './TilemapLoader';
 
@@ -15,7 +20,19 @@ export const DEBUG_STAGES: readonly StageData[] = [
 ];
 
 /**
- * 本番用ステージリスト。
- * ※ 1-1 〜 1-5 の本番ステージデータ作成までは仮で DEBUG_STAGES の先頭2ステージを割り当てている。
+ * マップ1（ふわふわランド: 1-1 〜 1-5）の生 JSON 配列（StageValidator テスト等でも参照）。
  */
-export const STAGES: readonly StageData[] = DEBUG_STAGES.slice(0, 2);
+export const WORLD1_STAGE_JSONS: readonly TilemapStageJson[] = [
+  stage1_1Json as TilemapStageJson,
+  stage1_2Json as TilemapStageJson,
+  stage1_3Json as TilemapStageJson,
+  stage1_4Json as TilemapStageJson,
+  stage1_5Json as TilemapStageJson,
+];
+
+/**
+ * 本番用ステージリスト（マップ1: 1-1 〜 1-5）。
+ */
+export const STAGES: readonly StageData[] = WORLD1_STAGE_JSONS.map((raw) =>
+  parseTilemapStage(raw),
+);
