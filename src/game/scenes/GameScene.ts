@@ -77,6 +77,11 @@ import { WorldMapScene } from './WorldMapScene';
 /** ステージ初回クリア後に自動再生するストーリーのマッピング */
 const STAGE_CLEAR_STORIES: Partial<Record<string, StoryId>> = {
   '1-5': 'world1-clear',
+  '2-5': 'world2-clear',
+  '3-5': 'world3-clear',
+  '4-5': 'world4-clear',
+  '5-5': 'world5-clear',
+  '6-5': 'ending',
 };
 
 export { formatHudTime as formatPlayTime };

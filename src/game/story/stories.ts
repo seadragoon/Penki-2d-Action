@@ -68,14 +68,230 @@ export const STORY_SCRIPTS: Record<StoryId, StoryScript> = {
         text:
           'おおぞら雲のお城の大ボスを\n' +
           'みごと撃破したぺんき！\n' +
-          'しかし、お城の奥を探しても『伝説のみかん』は見当たらない……。',
+          'しかし『伝説のみかん』は見当たらず、代わりに光る剣を見つけた。',
         background: 'castle-interior',
       },
       {
         type: 'dialogue',
         speakerName: 'ぺんき',
         speakerSlot: 'center',
-        text: 'ふぅ〜、強かった……！\nあれ？ でも、伝説のみかんはどこにもないみたい……。',
+        text: 'あれれ？ 伝説のみかんはないみたい……\nでも、すごくかっこいい『剣』を見つけたよ！',
+        background: 'castle-interior',
+        characters: [
+          { id: 'penki', slot: 'center', facing: 1, emotion: 'surprised' },
+        ],
+      },
+      {
+        type: 'dialogue',
+        speakerName: 'ぺんき',
+        speakerSlot: 'center',
+        text: 'えいっ、やあっ、てやーっ！\nわぁ、3連撃もできてすごく戦いやすくなったよ！',
+        characters: [
+          { id: 'penki', slot: 'center', facing: 1, emotion: 'happy' },
+        ],
+      },
+      {
+        type: 'narration',
+        text:
+          'お城の窓から下をのぞくと……\n' +
+          '緑がいっぱいに広がる『もりもりフォレスト』が見えた！',
+        background: 'dream-twilight',
+        prop: 'sparkle-map',
+      },
+      {
+        type: 'dialogue',
+        speakerName: 'ぺんき',
+        speakerSlot: 'center',
+        text: 'あの森の中に、伝説のみかんがあるかも！\nよーし、新しい剣といっしょに『もりもりフォレスト』へしゅっぱーつ！',
+        background: 'dream-twilight',
+        characters: [
+          { id: 'penki', slot: 'center', facing: 1, emotion: 'determined' },
+        ],
+      },
+    ],
+  },
+
+  'world2-clear': {
+    id: 'world2-clear',
+    defaultBackground: 'castle-interior',
+    defaultBgm: 'bgm-result',
+    steps: [
+      {
+        type: 'narration',
+        title: 'ワールド2 クリア！',
+        text:
+          'もりもりフォレストの大ボスを撃破したぺんき！\n' +
+          'お宝の箱を開けると、真っ赤でツヤツヤした実が入っていた。',
+        background: 'castle-interior',
+      },
+      {
+        type: 'dialogue',
+        speakerName: 'ぺんき',
+        speakerSlot: 'center',
+        text: 'ぷぇ！ 真っ赤でツヤツヤしてる！\nもしかして、これが伝説のみかん！？ いただきまーす！',
+        background: 'castle-interior',
+        characters: [
+          { id: 'penki', slot: 'center', facing: 1, emotion: 'happy' },
+        ],
+      },
+      {
+        type: 'dialogue',
+        speakerName: 'ぺんき',
+        speakerSlot: 'center',
+        text: '……ぷぇっ！？ か、からーーい！！ ボワッ！！\nこれ、みかんじゃなくて『唐辛子』だぁ〜！！',
+        characters: [
+          { id: 'penki', slot: 'center', facing: 1, emotion: 'surprised' },
+        ],
+      },
+      {
+        type: 'narration',
+        text:
+          'あまりの辛さに、ぺんきは口から『火炎』を\n' +
+          '吹けるようになってしまった！\n' +
+          'そのとき、遠くに真っ白な雪山が見えて……。',
+        background: 'dream-twilight',
+        prop: 'sparkle-map',
+      },
+      {
+        type: 'dialogue',
+        speakerName: 'ぺんき',
+        speakerSlot: 'center',
+        text: 'ふぅ〜びっくりした！ でも火が吹けるなら寒いところもへっちゃらだね！\nつぎは『ひんやりスノー山』へしゅっぱーつ！',
+        background: 'dream-twilight',
+        characters: [
+          { id: 'penki', slot: 'center', facing: 1, emotion: 'determined' },
+        ],
+      },
+    ],
+  },
+
+  'world3-clear': {
+    id: 'world3-clear',
+    defaultBackground: 'castle-interior',
+    defaultBgm: 'bgm-result',
+    steps: [
+      {
+        type: 'narration',
+        title: 'ワールド3 クリア！',
+        text:
+          '火炎のパワーでひんやりスノー山の大ボスを撃破！\n' +
+          '氷の宝箱の中には、オレンジ色に光るお宝が入っていた。',
+        background: 'castle-interior',
+      },
+      {
+        type: 'dialogue',
+        speakerName: 'ぺんき',
+        speakerSlot: 'center',
+        text: 'おおっ！ 今度こそオレンジ色だ！\n伝説のみかん、見ーつけたっ！ パクッ！',
+        background: 'castle-interior',
+        characters: [
+          { id: 'penki', slot: 'center', facing: 1, emotion: 'happy' },
+        ],
+      },
+      {
+        type: 'dialogue',
+        speakerName: 'ぺんき',
+        speakerSlot: 'center',
+        text: 'キーン！！ つ、つめたーーーい！！\nこれ、みかんじゃなくて『冷たいアイス』だぁ〜！！',
+        characters: [
+          { id: 'penki', slot: 'center', facing: 1, emotion: 'surprised' },
+        ],
+      },
+      {
+        type: 'narration',
+        text:
+          'あまりの冷たさに、ぺんきは敵をカチンコチンに凍らせる\n' +
+          '『氷攻撃』を覚えてしまった！\n' +
+          '雪山の向こうには、広大な砂漠が広がっている。',
+        background: 'dream-twilight',
+        prop: 'sparkle-map',
+      },
+      {
+        type: 'dialogue',
+        speakerName: 'ぺんき',
+        speakerSlot: 'center',
+        text: 'うぅ〜頭がキーンとしたけど、ひんやりパワーが手に入ったよ！\n暑そうな『からからデザート』もこれなら平気だね！ しゅっぱーつ！',
+        background: 'dream-twilight',
+        characters: [
+          { id: 'penki', slot: 'center', facing: 1, emotion: 'determined' },
+        ],
+      },
+    ],
+  },
+
+  'world4-clear': {
+    id: 'world4-clear',
+    defaultBackground: 'castle-interior',
+    defaultBgm: 'bgm-result',
+    steps: [
+      {
+        type: 'narration',
+        title: 'ワールド4 クリア！',
+        text:
+          '氷のパワーでからからデザートの遺跡を大突破！\n' +
+          '最奥の台座に、黄色くて丸い果実がちょこんと置かれていた。',
+        background: 'castle-interior',
+      },
+      {
+        type: 'dialogue',
+        speakerName: 'ぺんき',
+        speakerSlot: 'center',
+        text: '丸くてツヤツヤ、いいにおい……！\n今度こそ伝説のみかんだよね！ もぐっ！',
+        background: 'castle-interior',
+        characters: [
+          { id: 'penki', slot: 'center', facing: 1, emotion: 'happy' },
+        ],
+      },
+      {
+        type: 'dialogue',
+        speakerName: 'ぺんき',
+        speakerSlot: 'center',
+        text: 'す、すっぱーーーい！！ ビリビリッ！！\nこれ『酸っぱいレモン』じゃないかぁ〜！！',
+        characters: [
+          { id: 'penki', slot: 'center', facing: 1, emotion: 'surprised' },
+        ],
+      },
+      {
+        type: 'narration',
+        text:
+          'あまりの酸っぱさに全身がしびれ、\n' +
+          'ぺんきは『電気攻撃』を使えるようになってしまった！\n' +
+          '砂漠を抜けると、キラキラ光る青い海が見えてきた。',
+        background: 'pastel-sky',
+        prop: 'sparkle-map',
+      },
+      {
+        type: 'dialogue',
+        speakerName: 'ぺんき',
+        speakerSlot: 'center',
+        text: 'まだほっぺがビリビリするよ〜！\nでも、この電気パワーがあれば……つぎは『ぷかぷかオーシャン』へしゅっぱーつ！',
+        background: 'pastel-sky',
+        characters: [
+          { id: 'penki', slot: 'center', facing: 1, emotion: 'determined' },
+        ],
+      },
+    ],
+  },
+
+  'world5-clear': {
+    id: 'world5-clear',
+    defaultBackground: 'castle-interior',
+    defaultBgm: 'bgm-result',
+    steps: [
+      {
+        type: 'narration',
+        title: 'ワールド5 クリア！',
+        text:
+          '電気のパワーでぷかぷかオーシャンのお城をクリア！\n' +
+          'しかし、ここにも伝説のみかんは見当たらない……\n' +
+          '代わりに海の秘宝が、ぺんきの剣に吸い込まれていく！',
+        background: 'castle-interior',
+      },
+      {
+        type: 'dialogue',
+        speakerName: 'ぺんき',
+        speakerSlot: 'center',
+        text: 'わわっ！？ ぺんきの剣がキラキラ光りだしたよ！\n……えいっ！ わぁ、遠くまで『斬撃』が飛んでいくー！！',
         background: 'castle-interior',
         characters: [
           { id: 'penki', slot: 'center', facing: 1, emotion: 'surprised' },
@@ -84,8 +300,9 @@ export const STORY_SCRIPTS: Record<StoryId, StoryScript> = {
       {
         type: 'narration',
         text:
-          'そのとき、お城の窓から遠くの空をながめると……\n' +
-          '雲の向こうに、あたらしい不思議な大地が見えた！',
+          '剣がパワーアップして『斬撃飛ばし』を習得した！\n' +
+          'すると海の向こうから、とびきり甘くて\n' +
+          'おいしそうな香りがただよってきた！',
         background: 'dream-twilight',
         prop: 'sparkle-map',
       },
@@ -93,11 +310,77 @@ export const STORY_SCRIPTS: Record<StoryId, StoryScript> = {
         type: 'dialogue',
         speakerName: 'ぺんき',
         speakerSlot: 'center',
-        text: 'あっちの島に、伝説のみかんのヒントがあるかも！\nよーし、つぎのマップへしゅっぱーつ！',
+        text: 'くんくん……この甘〜い香り、ぜったいあそこだ！\n最後の大冒険、『あまあまスイーツ国』へしゅっぱーつ！',
         background: 'dream-twilight',
         characters: [
           { id: 'penki', slot: 'center', facing: 1, emotion: 'happy' },
         ],
+      },
+    ],
+  },
+
+  ending: {
+    id: 'ending',
+    defaultBackground: 'castle-interior',
+    defaultBgm: 'bgm-result',
+    steps: [
+      {
+        type: 'narration',
+        title: 'エンディング 〜ついに見つけた！〜',
+        text:
+          '剣と火・氷・電気のすべてを駆使して、\n' +
+          'あまあまスイーツ国の大ボスをついに撃破！\n' +
+          'お城のてっぺんには、巨大なショートケーキがそびえ立っていた。',
+        background: 'castle-interior',
+      },
+      {
+        type: 'dialogue',
+        speakerName: 'ぺんき',
+        speakerSlot: 'center',
+        text: 'わぁぁ〜！ おっきなケーキ！！\n……あっ！！ てっぺんでキラッと光ってるあれは……！',
+        background: 'castle-interior',
+        characters: [
+          { id: 'penki', slot: 'center', facing: 1, emotion: 'surprised' },
+        ],
+      },
+      {
+        type: 'narration',
+        text:
+          'ケーキのいちばんてっぺんでまぶしく輝いていたのは、\n' +
+          'ずっと探し求めていた『伝説のみかん』だった！',
+        background: 'pastel-sky',
+        prop: 'legend-mikan',
+      },
+      {
+        type: 'dialogue',
+        speakerName: 'ぺんき',
+        speakerSlot: 'center',
+        text: 'ついに見つけたよ、『伝説のみかん』！！\nいただきまーす……もぐもぐ……っ！！',
+        background: 'pastel-sky',
+        characters: [
+          { id: 'penki', slot: 'center', facing: 1, emotion: 'happy' },
+        ],
+        prop: 'legend-mikan',
+      },
+      {
+        type: 'dialogue',
+        speakerName: 'ぺんき',
+        speakerSlot: 'center',
+        text: 'あまーい！！ ほっぺがとろけそうだよ〜！！\nいろんな世界を冒険して、ほんとうによかったな〜！',
+        background: 'pastel-sky',
+        characters: [
+          { id: 'penki', slot: 'center', facing: 1, emotion: 'happy' },
+        ],
+      },
+      {
+        type: 'narration',
+        title: '〜 THE END 〜',
+        text:
+          'こうして、みかん大好きなぺんきのふわふわ大冒険は、\n' +
+          '最高に甘くてハッピーな結末を迎えたのでした。\n' +
+          'あそんでくれてありがとう！',
+        background: 'night-stars',
+        prop: 'legend-mikan',
       },
     ],
   },

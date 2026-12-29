@@ -1,7 +1,14 @@
 import type { GameBgmId } from '../audio/gameSounds';
 
 /** ゲーム内で再生するストーリーの識別子 */
-export type StoryId = 'opening' | 'world1-clear';
+export type StoryId =
+  | 'opening'
+  | 'world1-clear'
+  | 'world2-clear'
+  | 'world3-clear'
+  | 'world4-clear'
+  | 'world5-clear'
+  | 'ending';
 
 /** ストーリー背景テーマの識別子 */
 export type StoryBackgroundId =

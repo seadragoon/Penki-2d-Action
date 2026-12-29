@@ -103,8 +103,16 @@ describe('StoryScene & ストーリー台本', () => {
     inp.setVirtualAction(action, false);
   }
 
-  it('opening と world1-clear の台本にあらすじとキャラクター会話の両パターンが定義されている', () => {
-    for (const id of ['opening', 'world1-clear'] as const) {
+  it('全ストーリー台本（opening〜ending）にあらすじとキャラクター会話の両パターンが定義されている', () => {
+    for (const id of [
+      'opening',
+      'world1-clear',
+      'world2-clear',
+      'world3-clear',
+      'world4-clear',
+      'world5-clear',
+      'ending',
+    ] as const) {
       const script = getStoryScript(id);
       expect(script.steps.length).toBeGreaterThanOrEqual(2);
       expect(script.steps.some((s) => s.type === 'narration')).toBe(true);
