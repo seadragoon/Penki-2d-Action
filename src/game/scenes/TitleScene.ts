@@ -7,40 +7,56 @@ import {
   PlaceholderPenguinVisual,
   type ICharacterVisual,
 } from '../entities/PlayerVisual';
-import { STAGES } from '../level/stages';
+import { createInitialSaveData } from '../save/SaveData';
+import { saveManager as defaultSaveManager, type SaveManager } from '../save/SaveManager';
 import { PopButton } from '../ui/PopButton';
-import { GameScene } from './GameScene';
+import { WorldMapScene } from './WorldMapScene';
 
 interface DriftingCloud {
   graphic: Graphics;
   speed: number;
 }
 
+export type TitleMenuOption = 'continue' | 'new-game';
+
 /**
  * ポップ＆ファンタジックな世界観のタイトルシーン。
- * - PC: Enter / Space / Z でスタート、← / → で開始ステージ切替、またはマウスクリック
- * - スマホ: 画面上の「ぼうけんをはじめる」ボタンやステージ切替ピルを直接タップ
+ * - セーブデータがある場合：「つづきから」「はじめから」を表示・選択可能
+ * - セーブデータが無い場合：「はじめから」のみ表示
+ * - 選択後はワールドマップ画面（WorldMapScene）へ遷移する
  */
 export class TitleScene extends Scene {
   private readonly game: Game;
-  private selectedStageIndex = 0;
+  private readonly saveMgr: SaveManager;
 
   private readonly clouds: DriftingCloud[] = [];
   private mascotVisual!: ICharacterVisual;
   private mascotContainer = new Container();
-  private stageSelectBtn!: PopButton;
-  private startBtn!: PopButton;
+  private continueBtn: PopButton | null = null;
+  private newGameBtn!: PopButton;
   private muteBtn!: PopButton;
   private hintText!: Text;
+
+  private hasSave = false;
+  private selectedOption: TitleMenuOption = 'new-game';
 
   private animTime = 0;
   private lastTouchMode = false;
 
-  constructor(game: Game, initialStageIndex = 0) {
+  constructor(game: Game, _initialStageIndex = 0, saveMgr?: SaveManager) {
     super();
     this.game = game;
-    this.selectedStageIndex =
-      ((initialStageIndex % STAGES.length) + STAGES.length) % STAGES.length;
+    this.saveMgr = saveMgr ?? defaultSaveManager;
+  }
+
+  /** セーブデータが存在し「つづきから」が表示されているか */
+  public get hasContinueOption(): boolean {
+    return this.hasSave;
+  }
+
+  /** 現在フォーカスされているメニュー項目 */
+  public get selectedMenuOption(): TitleMenuOption {
+    return this.selectedOption;
   }
 
   public onEnter(): void {
@@ -50,9 +66,13 @@ export class TitleScene extends Scene {
     this.game.sound?.setBgmDucked(false);
     this.game.sound?.playBgm('bgm-title');
 
+    this.hasSave = this.saveMgr.hasSaveData();
+    this.selectedOption = this.hasSave ? 'continue' : 'new-game';
+
     this.buildDioramaBackground();
     this.buildMascotStage();
     this.buildTitleUI();
+    this.updateMenuSelectionVisual();
   }
 
   public fixedUpdate(dt: number): void {
@@ -83,7 +103,7 @@ export class TitleScene extends Scene {
       fakeVy = t < 0.5 ? -240 : 240;
     }
 
-    this.mascotContainer.position.set(this.game.width * 0.5, 430 + mascotOffsetY);
+    this.mascotContainer.position.set(this.game.width * 0.5, 422 + mascotOffsetY);
     this.mascotVisual.update(
       {
         facing: 1,
@@ -99,15 +119,27 @@ export class TitleScene extends Scene {
       this.toggleMute();
     }
 
-    // キーボード操作（ステージ選択 ＆ ゲーム開始）
-    if (input.isJustPressed('left')) {
-      this.cycleStage(-1);
-    } else if (input.isJustPressed('right')) {
-      this.cycleStage(1);
+    // セーブデータがある場合のみ「つづきから」と「はじめから」を切り替え
+    if (this.hasSave) {
+      if (
+        input.isJustPressed('up') ||
+        input.isJustPressed('down') ||
+        input.isJustPressed('left') ||
+        input.isJustPressed('right')
+      ) {
+        this.selectedOption =
+          this.selectedOption === 'continue' ? 'new-game' : 'continue';
+        this.updateMenuSelectionVisual();
+        this.game.sound?.playSe('ui-select');
+      }
     }
 
     if (input.isJustPressed('confirm') || input.isJustPressed('jump')) {
-      this.startGame();
+      if (this.selectedOption === 'continue' && this.hasSave) {
+        this.startContinue();
+      } else {
+        this.startNewGame();
+      }
     }
   }
 
@@ -117,22 +149,36 @@ export class TitleScene extends Scene {
     this.muteBtn.setLabel(muted ? '🔇 サウンド: OFF' : '🔊 サウンド: ON');
   }
 
-  private cycleStage(delta: number): void {
-    this.selectedStageIndex =
-      ((this.selectedStageIndex + delta) % STAGES.length + STAGES.length) % STAGES.length;
-    this.stageSelectBtn.setLabel(this.formatStageLabel());
-    this.game.sound?.playSe('ui-select');
-  }
-
-  private startGame(): void {
+  private startContinue(): void {
+    const loaded = this.saveMgr.load();
+    if (!loaded) {
+      this.startNewGame();
+      return;
+    }
     this.game.sound?.playSe('ui-confirm');
-    this.game.scenes.changeScene(new GameScene(this.game, this.selectedStageIndex));
+    this.game.scenes.changeScene(
+      new WorldMapScene(this.game, {
+        saveData: loaded,
+        isNewGameSession: false,
+        saveManager: this.saveMgr,
+      }),
+    );
   }
 
-  private formatStageLabel(): string {
-    const stage = STAGES[this.selectedStageIndex];
-    const title = stage ? stage.name : `Stage ${this.selectedStageIndex + 1}`;
-    return `◀  ${title}  ▶`;
+  private startNewGame(): void {
+    this.game.sound?.playSe('ui-confirm');
+    this.game.scenes.changeScene(
+      new WorldMapScene(this.game, {
+        saveData: createInitialSaveData(),
+        isNewGameSession: true,
+        saveManager: this.saveMgr,
+      }),
+    );
+  }
+
+  private updateMenuSelectionVisual(): void {
+    this.continueBtn?.setSelected(this.selectedOption === 'continue');
+    this.newGameBtn.setSelected(this.selectedOption === 'new-game');
   }
 
   private buildDioramaBackground(): void {
@@ -201,8 +247,8 @@ export class TitleScene extends Scene {
 
     // マスコットが乗るマカロン風ステージ台座
     const podium = new Graphics();
-    podium.roundRect(cx - 86, 430, 172, 28, 12).fill(0xf472b6);
-    podium.roundRect(cx - 82, 432, 164, 10, 6).fill(0xfce7f3);
+    podium.roundRect(cx - 86, 422, 172, 28, 12).fill(0xf472b6);
+    podium.roundRect(cx - 82, 424, 164, 10, 6).fill(0xfce7f3);
     this.root.addChild(podium);
 
     const textures = getPlayerTextures();
@@ -211,7 +257,7 @@ export class TitleScene extends Scene {
       : new PlaceholderPenguinVisual();
 
     this.mascotContainer.addChild(this.mascotVisual.view);
-    this.mascotContainer.position.set(cx, 430);
+    this.mascotContainer.position.set(cx, 422);
     this.root.addChild(this.mascotContainer);
   }
 
@@ -268,28 +314,46 @@ export class TitleScene extends Scene {
     catchCopy.anchor.set(0.5);
     catchCopy.position.set(cx, 218);
 
-    // ステージ選択ピルボタン
-    this.stageSelectBtn = new PopButton({
-      label: this.formatStageLabel(),
-      width: 410,
-      height: 44,
-      fontSize: 17,
-      variant: 'secondary',
-      onClick: () => this.cycleStage(1),
-    });
-    this.stageSelectBtn.view.position.set(cx, 500);
+    const menuButtons: Container[] = [];
 
-    // メインスタートボタン
-    this.startBtn = new PopButton({
-      label: '★  ぼうけんをはじめる  ★',
-      width: 340,
-      height: 62,
-      fontSize: 23,
-      variant: 'primary',
-      onClick: () => this.startGame(),
-    });
-    this.startBtn.setSelected(true);
-    this.startBtn.view.position.set(cx, 570);
+    if (this.hasSave) {
+      // セーブデータあり：「つづきから」「はじめから」を並べて表示
+      this.continueBtn = new PopButton({
+        label: '★  つづきから  ★',
+        width: 280,
+        height: 60,
+        fontSize: 22,
+        variant: 'primary',
+        onClick: () => this.startContinue(),
+      });
+      this.continueBtn.view.position.set(cx - 156, 548);
+
+      this.newGameBtn = new PopButton({
+        label: 'はじめから',
+        width: 260,
+        height: 60,
+        fontSize: 21,
+        variant: 'secondary',
+        onClick: () => this.startNewGame(),
+      });
+      this.newGameBtn.view.position.set(cx + 150, 548);
+
+      menuButtons.push(this.continueBtn.view, this.newGameBtn.view);
+    } else {
+      // セーブデータ無し：「はじめから」のみ表示
+      this.continueBtn = null;
+      this.newGameBtn = new PopButton({
+        label: '★  はじめから  ★',
+        width: 320,
+        height: 62,
+        fontSize: 23,
+        variant: 'primary',
+        onClick: () => this.startNewGame(),
+      });
+      this.newGameBtn.view.position.set(cx, 548);
+
+      menuButtons.push(this.newGameBtn.view);
+    }
 
     // 操作ヒント
     this.hintText = new Text({
@@ -322,17 +386,22 @@ export class TitleScene extends Scene {
       subBadge,
       mainTitle,
       catchCopy,
-      this.stageSelectBtn.view,
-      this.startBtn.view,
+      ...menuButtons,
       this.muteBtn.view,
       this.hintText,
     );
   }
 
   private updateHintText(): void {
-    this.hintText.text = this.lastTouchMode
-      ? '「ぼうけんをはじめる」をタップしてスタート！（上の水色ボタンでステージ切替）'
-      : 'Enter / Space / Z キー またはボタンクリックでスタート   （← → キーでステージ切替）';
+    if (this.hasSave) {
+      this.hintText.text = this.lastTouchMode
+        ? '「つづきから」または「はじめから」をタップしてマップへ出発！'
+        : '← → キーで選択   Enter / Space / Z キーまたはクリックでマップへ出発！';
+    } else {
+      this.hintText.text = this.lastTouchMode
+        ? '「はじめから」をタップしてマップへ出発！'
+        : 'Enter / Space / Z キーまたはクリックでマップへ出発！';
+    }
   }
 
   private drawDiamondStar(

@@ -48,10 +48,35 @@ import {
   emitPlayerHurtEffect,
   emitStompBounceEffect,
 } from '../vfx/gameEffects';
+import {
+  cloneSaveData,
+  type SavedSpecialSlotId,
+  type SaveData,
+} from '../save/SaveData';
+import {
+  saveManager as defaultSaveManager,
+  type SaveManager,
+} from '../save/SaveManager';
+import { applyStageClearToSaveData, findStageNode, getWorldById } from '../world/worlds';
 import { ResultScene } from './ResultScene';
 import { TitleScene } from './TitleScene';
+import { WorldMapScene } from './WorldMapScene';
 
 export { formatHudTime as formatPlayTime };
+
+/** ワールドマップおよびセーブデータ連携用の GameScene 起動オプション */
+export interface GameSceneOptions {
+  /** 引き継ぐセーブデータ（残機・HP・MP・能力解放・進行度） */
+  saveData?: SaveData;
+  /** 挑戦元のワールドID（例: 'world-1'） */
+  worldId?: string;
+  /** 挑戦元のステージノードID（例: '1-1'） */
+  stageNodeId?: string;
+  /** 「はじめから」開始直後でまだ一度も保存していないセッションか */
+  isNewGameSession?: boolean;
+  /** テスト用の SaveManager 差し替え */
+  saveManager?: SaveManager;
+}
 
 type GamePhase =
   | 'playing'
@@ -113,6 +138,14 @@ export class GameScene extends Scene {
   /** Hitbox / Hurtbox / 地形AABB の可視化デバッグフラグ（F2キーでON/OFF） */
   private showDebugColliders = false;
 
+  /** ワールドマップ・セーブデータ連携状態 */
+  private worldSaveData: SaveData | null;
+  private readonly worldId: string | null;
+  private readonly stageNodeId: string | null;
+  private isNewGameSession: boolean;
+  private readonly saveMgr: SaveManager;
+  private pendingUnlockNotice: string | null = null;
+
   /** 残機・スコア・タイム・リトライ計測値 */
   private lives: number = PLAYER_CONFIG.initialLives;
   private score = 0;
@@ -149,11 +182,21 @@ export class GameScene extends Scene {
   private retryModalBtn!: PopButton;
   private titleModalBtn!: PopButton;
 
-  constructor(game: Game, initialStageIndex = 0) {
+  constructor(game: Game, initialStageIndex = 0, options?: GameSceneOptions) {
     super();
     this.game = game;
     this.stageIndex = initialStageIndex;
     this.camera = new Camera2D(game.width, game.height);
+    this.worldSaveData = options?.saveData ? cloneSaveData(options.saveData) : null;
+    this.worldId = options?.worldId ?? null;
+    this.stageNodeId = options?.stageNodeId ?? null;
+    this.isNewGameSession = options?.isNewGameSession ?? false;
+    this.saveMgr = options?.saveManager ?? defaultSaveManager;
+  }
+
+  /** ワールドマップ連携モードで起動されているか */
+  private get isWorldMapMode(): boolean {
+    return this.worldSaveData !== null && this.worldId !== null && this.stageNodeId !== null;
   }
 
   /** 現在ポーズ画面を開いて一時停止中か */
@@ -204,6 +247,14 @@ export class GameScene extends Scene {
     this.uiContainer.addChild(this.pauseModal.view, this.gameOverModal.view);
 
     this.loadStage(this.stageIndex, true);
+
+    if (this.worldSaveData) {
+      this.applySavedStateToScene(this.worldSaveData);
+      // ステージ開始時の保存（「はじめから」開始直後の初回プレイを除く）
+      if (!this.isNewGameSession) {
+        this.saveCurrentProgress();
+      }
+    }
   }
 
   public fixedUpdate(dt: number): void {
@@ -1373,6 +1424,43 @@ export class GameScene extends Scene {
     this.game.sound?.playSe('stage-clear');
     this.refreshHud(0);
 
+    // ワールドマップ連携モード：クリア時の進行度・ステータスを保存し、マップへ戻るモーダルを表示
+    if (this.isWorldMapMode && this.worldSaveData && this.worldId && this.stageNodeId) {
+      const snapshot = this.buildSaveSnapshot(this.worldSaveData);
+      const { nextData, unlockedNextWorldId } = applyStageClearToSaveData(
+        snapshot,
+        this.worldId,
+        this.stageNodeId,
+      );
+      this.worldSaveData = nextData;
+      this.isNewGameSession = false;
+      this.saveMgr.save(nextData);
+
+      if (unlockedNextWorldId) {
+        const nextWorld = getWorldById(unlockedNextWorldId);
+        this.pendingUnlockNotice = `★ WORLD ${nextWorld.worldNumber}「${nextWorld.name}」が解放されたよ！ ★`;
+      } else {
+        this.pendingUnlockNotice = null;
+      }
+
+      const { node } = findStageNode(this.worldId, this.stageNodeId);
+      this.phase = 'stage-clear';
+      this.clearMenuIndex = 0;
+      this.game.touch.setGameplayControlsVisible(false);
+      this.game.input.clearAll();
+
+      this.nextStageBtn.setLabel('マップへもどる ▶');
+      this.clearModalTitle.text = unlockedNextWorldId
+        ? `★  STAGE ${node.label} CLEAR! 次マップ解放！  ★`
+        : `★  STAGE ${node.label} CLEAR!  ★`;
+      this.clearModalStats.text =
+        `${node.name}\n` +
+        `SCORE ${formatScore(this.score)}    クリアタイム: ${formatHudTime(this.stageElapsedSec)}    ミス: ${this.stageRetries} 回`;
+      this.updateClearModalSelection();
+      this.clearModal.visible = true;
+      return;
+    }
+
     const isLastStage = this.stageIndex >= STAGES.length - 1;
     if (isLastStage) {
       this.phase = 'all-clear-transition';
@@ -1445,6 +1533,10 @@ export class GameScene extends Scene {
   }
 
   private advanceToNextStage(): void {
+    if (this.isWorldMapMode) {
+      this.returnToWorldMap();
+      return;
+    }
     const nextIndex = this.stageIndex + 1;
     if (nextIndex >= STAGES.length) {
       this.goToResultScene();
@@ -1465,8 +1557,69 @@ export class GameScene extends Scene {
     );
   }
 
+  private returnToWorldMap(): void {
+    if (!this.worldSaveData) {
+      this.returnToTitle();
+      return;
+    }
+    this.game.scenes.changeScene(
+      new WorldMapScene(this.game, {
+        saveData: cloneSaveData(this.worldSaveData),
+        isNewGameSession: this.isNewGameSession,
+        saveManager: this.saveMgr,
+        unlockNotice: this.pendingUnlockNotice,
+      }),
+    );
+  }
+
   private returnToTitle(): void {
-    this.game.scenes.changeScene(new TitleScene(this.game, this.stageIndex));
+    this.game.scenes.changeScene(new TitleScene(this.game, this.stageIndex, this.saveMgr));
+  }
+
+  /** セーブデータの残機・HP・MP・能力解放状況・剣装備をプレイヤーとシーンへ復元する */
+  private applySavedStateToScene(data: SaveData): void {
+    this.lives = Math.max(1, data.lives);
+    this.score = Math.max(0, data.score);
+    this.stageStartScore = this.score;
+
+    this.player.hp = Math.max(1, Math.min(this.player.maxHp, data.hp));
+    this.player.setSpecialSlotUnlocked('special1', data.unlockedSpecialSlots.includes('special1'));
+    this.player.setSpecialSlotUnlocked('special2', data.unlockedSpecialSlots.includes('special2'));
+    this.player.mp = Math.max(0, Math.min(this.player.maxMp, data.mp));
+    if (data.swordEquipped) {
+      this.player.equipSword();
+    } else {
+      this.player.unequipSword();
+    }
+    this.refreshHud(0);
+  }
+
+  /** 現在のプレイヤー＆進行状態から保存用 SaveData スナップショットを構築する */
+  private buildSaveSnapshot(base: SaveData): SaveData {
+    const next = cloneSaveData(base);
+    next.lives = Math.max(1, this.lives);
+    next.hp = Math.max(1, Math.min(this.player.maxHp, this.player.hp));
+    next.maxHp = this.player.maxHp;
+    next.mp = Math.max(0, Math.min(this.player.maxMp, this.player.mp));
+    next.maxMp = this.player.maxMp;
+
+    const slots: SavedSpecialSlotId[] = [];
+    if (this.player.isSpecial1Unlocked) slots.push('special1');
+    if (this.player.isSpecial2Unlocked) slots.push('special2');
+    next.unlockedSpecialSlots = slots;
+    next.swordEquipped = this.player.hasSword;
+    next.score = this.score;
+    if (this.worldId) next.currentWorldId = this.worldId;
+    if (this.stageNodeId) next.currentStageNodeId = this.stageNodeId;
+    return next;
+  }
+
+  /** 現在の進行状況を SaveManager へ保存する */
+  private saveCurrentProgress(): void {
+    if (!this.worldSaveData) return;
+    const snapshot = this.buildSaveSnapshot(this.worldSaveData);
+    this.worldSaveData = snapshot;
+    this.saveMgr.save(snapshot);
   }
 
   /** HUD へ最新のプレイヤー状態・進行割合・スコア・残機を反映する */

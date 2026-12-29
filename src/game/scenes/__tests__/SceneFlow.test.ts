@@ -7,9 +7,12 @@ import { InputManager } from '../../../engine/input/InputManager';
 import { registerDefaultGameSounds } from '../../audio/gameSounds';
 import { DEFAULT_KEY_BINDINGS, SCREEN_HEIGHT, SCREEN_WIDTH } from '../../config/constants';
 import { STAGES } from '../../level/stages';
+import { createInitialSaveData } from '../../save/SaveData';
+import { SaveManager, type StorageLike } from '../../save/SaveManager';
 import { formatPlayTime, GameScene } from '../GameScene';
 import { ResultScene } from '../ResultScene';
 import { TitleScene } from '../TitleScene';
+import { WorldMapScene } from '../WorldMapScene';
 
 /** happy-dom 上で PixiJS Text の CanvasTextMetrics 計測を動かすための軽量 2D コンテキストモック */
 beforeAll(() => {
@@ -55,6 +58,19 @@ beforeAll(() => {
   }) as never);
 });
 
+function createMemoryStorage(): StorageLike {
+  const map = new Map<string, string>();
+  return {
+    getItem: (key) => map.get(key) ?? null,
+    setItem: (key, value) => {
+      map.set(key, value);
+    },
+    removeItem: (key) => {
+      map.delete(key);
+    },
+  };
+}
+
 describe('formatPlayTime', () => {
   it('秒数を MM:SS.d 形式で整形する', () => {
     expect(formatPlayTime(0)).toBe('00:00.0');
@@ -63,7 +79,7 @@ describe('formatPlayTime', () => {
   });
 });
 
-describe('シーン遷移フロー（TitleScene → GameScene → ResultScene）', () => {
+describe('シーン遷移フロー（TitleScene → WorldMapScene → GameScene → ResultScene）', () => {
   let input: InputManager | null = null;
   let sound: SoundManager | null = null;
 
@@ -112,89 +128,129 @@ describe('シーン遷移フロー（TitleScene → GameScene → ResultScene）
     };
   }
 
-  it('TitleScene から決定入力で GameScene へ遷移し、ポーズ画面の開閉およびポーズ経由で TitleScene へ戻れる', () => {
-    const { game, input: inp, scenes, getControlsVisible } = createMockGame();
+  function pressAction(inp: InputManager, scenes: SceneManager, action: string): void {
+    inp.setVirtualAction(action, true);
+    scenes.fixedUpdate(1 / 60);
+    inp.endFrame();
+    inp.setVirtualAction(action, false);
+  }
 
-    scenes.changeScene(new TitleScene(game));
+  it('セーブデータ無し時は TitleScene に「はじめから」のみ表示され、WorldMapScene を経由して GameScene を開始する（初回開始時は未保存）', () => {
+    const { game, input: inp, scenes, getControlsVisible } = createMockGame();
+    const saveMgr = new SaveManager({ storage: createMemoryStorage() });
+
+    const title = new TitleScene(game, 0, saveMgr);
+    scenes.changeScene(title);
     expect(scenes.activeScene).toBeInstanceOf(TitleScene);
+    expect(title.hasContinueOption).toBe(false);
+    expect(title.selectedMenuOption).toBe('new-game');
     expect(getControlsVisible()).toBe(false);
 
-    // 決定入力で GameScene 開始
-    inp.setVirtualAction('confirm', true);
-    scenes.fixedUpdate(1 / 60);
-    inp.endFrame();
-    inp.setVirtualAction('confirm', false);
+    // 決定入力で WorldMapScene（ふわふわランド 1-1）へ遷移
+    pressAction(inp, scenes, 'confirm');
+    expect(scenes.activeScene).toBeInstanceOf(WorldMapScene);
+    const mapScene = scenes.activeScene as WorldMapScene;
+    expect(mapScene.activeWorldId).toBe('world-1');
+    expect(mapScene.selectedStageNodeId).toBe('1-1');
+    expect(mapScene.isWorldSelectVisible).toBe(false);
+    expect(getControlsVisible()).toBe(false);
 
+    // 決定入力で 1-1 の GameScene 開始（はじめから直後のためステージ開始時点ではまだ保存されない）
+    pressAction(inp, scenes, 'confirm');
     expect(scenes.activeScene).toBeInstanceOf(GameScene);
-    const activeGameScene = scenes.activeScene as GameScene;
-    expect(activeGameScene.isPaused).toBe(false);
     expect(getControlsVisible()).toBe(true);
+    expect(saveMgr.hasSaveData()).toBe(false);
 
-    // 1. pause (Esc / P) でポーズ画面が開き、ゲームとタッチパッドが一時停止する
-    inp.setVirtualAction('pause', true);
-    scenes.fixedUpdate(1 / 60);
-    inp.endFrame();
-    inp.setVirtualAction('pause', false);
-
+    // ポーズ開閉およびタイトル帰還
+    const activeGameScene = scenes.activeScene as GameScene;
+    pressAction(inp, scenes, 'pause');
     expect(activeGameScene.isPaused).toBe(true);
     expect(getControlsVisible()).toBe(false);
 
-    // 2. もう一度 pause を押すとゲームに復帰する
-    inp.setVirtualAction('pause', true);
-    scenes.fixedUpdate(1 / 60);
-    inp.endFrame();
-    inp.setVirtualAction('pause', false);
-
+    pressAction(inp, scenes, 'pause');
     expect(activeGameScene.isPaused).toBe(false);
     expect(getControlsVisible()).toBe(true);
 
-    // 3. 再度ポーズを開き、左キー（末尾の「タイトルへ」選択）→ 決定で TitleScene へ戻る
-    inp.setVirtualAction('pause', true);
-    scenes.fixedUpdate(1 / 60);
-    inp.endFrame();
-    inp.setVirtualAction('pause', false);
-
-    inp.setVirtualAction('left', true);
-    scenes.fixedUpdate(1 / 60);
-    inp.endFrame();
-    inp.setVirtualAction('left', false);
-
-    inp.setVirtualAction('confirm', true);
-    scenes.fixedUpdate(1 / 60);
-    inp.endFrame();
-    inp.setVirtualAction('confirm', false);
-
+    pressAction(inp, scenes, 'pause');
+    pressAction(inp, scenes, 'left');
+    pressAction(inp, scenes, 'confirm');
     expect(scenes.activeScene).toBeInstanceOf(TitleScene);
     expect(getControlsVisible()).toBe(false);
+  });
+
+  it('セーブデータ有り時は TitleScene に「つづきから」が表示され、ステージ開始時保存とマップ1クリア後のマップ選択UIが機能する', () => {
+    const { game, input: inp, scenes } = createMockGame();
+    const saveMgr = new SaveManager({ storage: createMemoryStorage() });
+
+    // マップ1クリア済み（1-1〜1-5クリア、world-2解放済み）のセーブデータを事前保存
+    const seeded = createInitialSaveData();
+    seeded.lives = 4;
+    seeded.hp = 2;
+    seeded.mp = 6;
+    seeded.unlockedSpecialSlots = ['special1'];
+    seeded.clearedStageIds = ['1-1', '1-2', '1-3', '1-4', '1-5'];
+    seeded.unlockedWorldIds = ['world-1', 'world-2'];
+    seeded.currentWorldId = 'world-1';
+    seeded.currentStageNodeId = '1-2';
+    saveMgr.save(seeded);
+
+    const saveSpy = vi.spyOn(saveMgr, 'save');
+
+    const title = new TitleScene(game, 0, saveMgr);
+    scenes.changeScene(title);
+    expect(title.hasContinueOption).toBe(true);
+    expect(title.selectedMenuOption).toBe('continue');
+
+    // 「つづきから」で WorldMapScene へ遷移
+    pressAction(inp, scenes, 'confirm');
+    expect(scenes.activeScene).toBeInstanceOf(WorldMapScene);
+    const mapScene = scenes.activeScene as WorldMapScene;
+    expect(mapScene.activeWorldId).toBe('world-1');
+    expect(mapScene.selectedStageNodeId).toBe('1-2');
+    // マップ1クリア後なのでマップ選択UIが表示される
+    expect(mapScene.isWorldSelectVisible).toBe(true);
+
+    // ワールド切替（world-1 → world-2）
+    mapScene.cycleWorld(1);
+    expect(mapScene.activeWorldId).toBe('world-2');
+    expect(mapScene.selectedStageNodeId).toBe('2-1');
+
+    // ステージに挑戦 → 「はじめから」ではないのでステージ開始時にセーブが実行される
+    pressAction(inp, scenes, 'confirm');
+    expect(scenes.activeScene).toBeInstanceOf(GameScene);
+    expect(saveSpy).toHaveBeenCalledTimes(1);
+    expect(saveMgr.load()?.currentWorldId).toBe('world-2');
+    expect(saveMgr.load()?.currentStageNodeId).toBe('2-1');
+
+    // WorldMapScene の右上「タイトルに戻る」（back入力）で TitleScene へ戻れる
+    scenes.changeScene(
+      new WorldMapScene(game, {
+        saveData: saveMgr.load()!,
+        isNewGameSession: false,
+        saveManager: saveMgr,
+      }),
+    );
+    pressAction(inp, scenes, 'back');
+    expect(scenes.activeScene).toBeInstanceOf(TitleScene);
   });
 
   it('全ステージクリア後に ResultScene へ遷移し、もう一度遊ぶ／タイトルへ戻るが動作する', () => {
     const { game, input: inp, scenes } = createMockGame();
 
-    // 最終ステージから開始し、プレイヤーをゴール座標へ移動させてクリアを発火させる
+    // ワールドマップ非連携の単独起動で最終ステージクリア→ResultScene遷移を検証
     const finalStageIdx = STAGES.length - 1;
     const gameScene = new GameScene(game, finalStageIdx);
     scenes.changeScene(gameScene);
 
     const finalStage = STAGES[finalStageIdx]!;
-    // GameScene 内の player をゴール位置へ移動させる（Nキー次ステージショートカットでも検証可能）
-    inp.setVirtualAction('nextStage', true);
-    scenes.fixedUpdate(1 / 60);
-    inp.endFrame();
-    inp.setVirtualAction('nextStage', false);
+    pressAction(inp, scenes, 'nextStage');
 
     expect(scenes.activeScene).toBeInstanceOf(ResultScene);
     expect(finalStage.id).toBe('stage-2');
 
     // ResultScene で右キー（タイトルへもどる選択）→ 決定で TitleScene へ遷移
-    inp.setVirtualAction('right', true);
-    scenes.fixedUpdate(1 / 60);
-    inp.endFrame();
-    inp.setVirtualAction('right', false);
-
-    inp.setVirtualAction('confirm', true);
-    scenes.fixedUpdate(1 / 60);
-    inp.endFrame();
+    pressAction(inp, scenes, 'right');
+    pressAction(inp, scenes, 'confirm');
 
     expect(scenes.activeScene).toBeInstanceOf(TitleScene);
   });
