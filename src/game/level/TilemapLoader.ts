@@ -52,6 +52,7 @@ const THEME_DEFAULT_SKY_COLOR: Record<StageThemeId, number> = {
  * - `O` : パワーアップアイテム・みかん (`mikan`)
  * - `S` : 装備アイテム・剣 (`sword`)
  * - `D` : 1UPアイテム・ドクターイエロー (`doctor-yellow`)
+ * - `C` : 技習得アイテム・唐辛子 (`chili` — 火炎放射)
  * - `T` : 宝箱（ジャンプボタンで開封、既定の中身は剣 `sword`）
  *
  * デフォルト数値タイルID（Tiled Map Editor 等の数値レイヤー互換）:
@@ -130,6 +131,7 @@ const DEFAULT_CHAR_LEGEND: Record<string, TileCellSemantics> = {
   O: { type: 'item', kind: 'mikan' },
   S: { type: 'item', kind: 'sword' },
   D: { type: 'item', kind: 'doctor-yellow' },
+  C: { type: 'item', kind: 'chili' },
   T: { type: 'chest', contents: 'sword' },
 };
 
@@ -232,7 +234,9 @@ export function parseTilemapStage(raw: TilemapStageJson): StageData {
               ? GIMMICK_CONFIG.sword
               : cell.kind === 'doctor-yellow'
                 ? GIMMICK_CONFIG.doctorYellow
-                : GIMMICK_CONFIG.cake;
+                : cell.kind === 'chili'
+                  ? GIMMICK_CONFIG.chili
+                  : GIMMICK_CONFIG.cake;
         items.push({
           kind: cell.kind,
           x: Math.round(c * tileSize + (tileSize - itemCfg.width) * 0.5),

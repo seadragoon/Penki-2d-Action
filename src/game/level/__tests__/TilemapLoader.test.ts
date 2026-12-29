@@ -115,13 +115,13 @@ describe('parseTilemapStage（タイルマップローダー）', () => {
     expect(stage.enemies?.map((e) => e.kind)).toEqual(['flyer', 'patrol', 'jumper']);
   });
 
-  it('ギミック・アイテム記号（^: トゲ結合, H/V: 動く足場, M: チェックポイント, T: 宝箱, K/O/S/D: アイテム）を正しく抽出する', () => {
+  it('ギミック・アイテム記号（^: トゲ結合, H/V: 動く足場, M: チェックポイント, T: 宝箱, K/O/S/D/C: アイテム）を正しく抽出する', () => {
     const stage = parseTilemapStage({
       id: 'gimmick-markers',
       name: 'Gimmick Markers',
       tileSize: 40,
       grid: [
-        '.S.O.K.D....',
+        '.S.O.K.D.C..',
         'TP.^^^.H.V.M',
         '###########G',
         '############',
@@ -139,16 +139,17 @@ describe('parseTilemapStage（タイルマップローダー）', () => {
     expect(stage.movingPlatforms?.[1]?.moveX).toBe(0);
     expect(stage.movingPlatforms?.[1]?.moveY).toBeLessThan(0);
 
-    // チェックポイント ('M')、宝箱 ('T': sword)、アイテム ('S': sword, 'O': mikan, 'K': cake, 'D': doctor-yellow)
+    // チェックポイント ('M')、宝箱 ('T': sword)、アイテム ('S': sword, 'O': mikan, 'K': cake, 'D': doctor-yellow, 'C': chili)
     expect(stage.checkpoints).toHaveLength(1);
     expect(stage.chests).toHaveLength(1);
     expect(stage.chests?.[0]?.contents).toBe('sword');
-    expect(stage.items).toHaveLength(4);
+    expect(stage.items).toHaveLength(5);
     expect(stage.items?.map((it) => it.kind)).toEqual([
       'sword',
       'mikan',
       'cake',
       'doctor-yellow',
+      'chili',
     ]);
   });
 
@@ -158,13 +159,13 @@ describe('parseTilemapStage（タイルマップローダー）', () => {
       name: 'Markers',
       tileSize: 40,
       grid: [
-        '.P..E..C.G',
+        '.P..E..Q.G',
         '##########',
       ],
     });
     expect(withMarkers.markers).toEqual([
       { symbol: 'E', col: 4, row: 0, x: 160, y: 0 },
-      { symbol: 'C', col: 7, row: 0, x: 280, y: 0 },
+      { symbol: 'Q', col: 7, row: 0, x: 280, y: 0 },
     ]);
 
     expect(() =>

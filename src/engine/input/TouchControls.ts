@@ -1,11 +1,22 @@
 import type { InputManager } from './InputManager';
 
-type ActionButtonType = 'jump' | 'attack';
+export type ActionButtonType = 'attack' | 'jump' | 'special1' | 'special2';
+
+export interface SpecialButtonsVisualState {
+  special1Unlocked: boolean;
+  special1Ready: boolean;
+  special2Unlocked: boolean;
+  special2Ready: boolean;
+}
 
 /**
  * スマートフォン・タブレット向けの仮想タッチコントローラー＆横持ち専用制御クラス。
- * - 左側: 丸型ジョイスティック（left / right アクション出力）
- * - 右側: 左下＝ジャンプ（jump）、右上＝攻撃（attack）の2ボタン（マルチタッチ・スライド対応）
+ * - 左側: 丸型ジョイスティック（left / right / down アクション出力）
+ * - 右側: ABXY ダイヤモンド4ボタン（マルチタッチ・指スライド対応）
+ *   - A (右): 通常こうげき (`attack`)
+ *   - B (下): ジャンプ (`jump`)
+ *   - X (上): 特殊攻撃1 (`special1` — 火炎放射)
+ *   - Y (左): 特殊攻撃2 (`special2` — 保留)
  * - 縦持ち（ポートレート）検出時は案内オーバーレイを表示し、横持ち専用とする
  */
 export class TouchControls {
@@ -16,8 +27,8 @@ export class TouchControls {
   private readonly joystickBase: HTMLDivElement;
   private readonly joystickKnob: HTMLDivElement;
   private readonly actionZone: HTMLDivElement;
-  private readonly jumpBtn: HTMLDivElement;
-  private readonly attackBtn: HTMLDivElement;
+
+  private readonly buttons: Record<ActionButtonType, HTMLDivElement>;
   private readonly orientationOverlay: HTMLDivElement;
 
   /** タッチ主体の端末（スマホ・タブレット）または一度でもタッチ操作されたか */
@@ -57,19 +68,27 @@ export class TouchControls {
     this.joystickBase.appendChild(this.joystickKnob);
     this.joystickZone.appendChild(this.joystickBase);
 
-    // 右側：左下ジャンプ、右上攻撃ボタン
+    // 右側：ABXY 4ボタン（A: 右, B: 下, X: 上, Y: 左）
     this.actionZone = document.createElement('div');
     this.actionZone.className = 'action-buttons-zone';
 
-    this.jumpBtn = document.createElement('div');
-    this.jumpBtn.className = 'action-btn action-btn--jump';
-    this.jumpBtn.textContent = 'JUMP';
+    const btnA = TouchControls.createActionButton('a', 'A', 'ATK');
+    const btnB = TouchControls.createActionButton('b', 'B', 'JUMP');
+    const btnX = TouchControls.createActionButton('x', 'X', 'SP1');
+    const btnY = TouchControls.createActionButton('y', 'Y', 'SP2');
 
-    this.attackBtn = document.createElement('div');
-    this.attackBtn.className = 'action-btn action-btn--attack';
-    this.attackBtn.textContent = 'ATK';
+    // 初期状態では特殊攻撃ボタンは未習得ロック表示
+    btnX.classList.add('is-locked');
+    btnY.classList.add('is-locked');
 
-    this.actionZone.append(this.jumpBtn, this.attackBtn);
+    this.buttons = {
+      attack: btnA,
+      jump: btnB,
+      special1: btnX,
+      special2: btnY,
+    };
+
+    this.actionZone.append(btnX, btnY, btnA, btnB);
     this.controlsRoot.append(this.joystickZone, this.actionZone);
 
     // 2. 縦持ち時の横画面案内オーバーレイ構築
@@ -95,6 +114,25 @@ export class TouchControls {
   /** 縦持ち状態のためゲーム進行を一時停止すべきか */
   public get isPortraitBlocked(): boolean {
     return this.portraitBlocked;
+  }
+
+  /** 特殊攻撃ボタン（X / Y）の習得状態・MP残量に応じた見た目を更新する */
+  public setSpecialButtonsState(state: SpecialButtonsVisualState): void {
+    this.buttons.special1.classList.toggle('is-locked', !state.special1Unlocked);
+    this.buttons.special1.classList.toggle(
+      'is-depleted',
+      state.special1Unlocked && !state.special1Ready,
+    );
+    const sp1Sub = this.buttons.special1.querySelector('.action-btn__sub');
+    if (sp1Sub) {
+      sp1Sub.textContent = state.special1Unlocked ? '炎' : 'SP1';
+    }
+
+    this.buttons.special2.classList.toggle('is-locked', !state.special2Unlocked);
+    this.buttons.special2.classList.toggle(
+      'is-depleted',
+      state.special2Unlocked && !state.special2Ready,
+    );
   }
 
   /** シーンに応じてゲームプレイ用仮想パッド（スティック＆ボタン）の表示可否を切り替える */
@@ -126,7 +164,7 @@ export class TouchControls {
   };
 
   private bindEvents(): void {
-    // iOS Safari での2本指同時操作（スティック＋ボタン）時のピンチズーム誤爆を防止
+    // iOS Safari での2本指同時操作時のピンチズーム誤爆を防止
     document.addEventListener('gesturestart', this.preventDefaultEvent, { passive: false });
 
     // PCブラウザのスマホエミュレーション切り替えやタッチ対応2in1端末の検出用
@@ -139,7 +177,7 @@ export class TouchControls {
     // ジョイスティック開始
     this.joystickZone.addEventListener('pointerdown', this.handleJoystickDown);
 
-    // 右側ボタン開始（ボタン上またはボタン周辺ゾーン）
+    // 右側ボタン開始
     this.actionZone.addEventListener('pointerdown', this.handleActionZoneDown);
 
     // グローバル移動・離脱追跡（複数指の同時操作・指スライド対応）
@@ -211,7 +249,6 @@ export class TouchControls {
     const dy = clientY - centerY;
     const distance = Math.hypot(dx, dy);
 
-    // scale(0.88) 等のCSS縮小がかかっている場合も見た目の半径に合わせる
     const scale = rect.width > 0 ? rect.width / 124 : 1;
     const maxRadius = TouchControls.MAX_STICK_RADIUS * scale;
 
@@ -223,12 +260,10 @@ export class TouchControls {
       clampedY = dy * ratio;
     }
 
-    // CSS側で親が縮小されている分を補正してノブ座標に反映
     const cssX = scale > 0 ? clampedX / scale : clampedX;
     const cssY = scale > 0 ? clampedY / scale : clampedY;
     this.joystickKnob.style.transform = `translate3d(${cssX.toFixed(1)}px, ${cssY.toFixed(1)}px, 0)`;
 
-    // 水平軸・下方向軸の正規化値 (-1.0 ~ +1.0) から入力を決定
     const normalizedX = maxRadius > 0 ? clampedX / maxRadius : 0;
     const normalizedY = maxRadius > 0 ? clampedY / maxRadius : 0;
     const moveLeft = normalizedX <= -TouchControls.HORIZONTAL_DEADZONE;
@@ -249,7 +284,7 @@ export class TouchControls {
     this.input.setVirtualAction('down', false);
   }
 
-  // ===== 右側アクションボタン制御（左下ジャンプ・右上攻撃） =====
+  // ===== 右側 ABXY アクションボタン制御 =====
 
   private readonly handleActionZoneDown = (e: PointerEvent): void => {
     if (this.portraitBlocked) return;
@@ -262,42 +297,46 @@ export class TouchControls {
     this.syncActionButtonsState();
   };
 
-  /** 指定座標がジャンプ／攻撃ボタンの円形ヒット領域内にあるか判定する */
+  /** 指定座標が ABXY 4ボタンのいずれかの円形ヒット領域内にあるか判定する（重なり時は中心が近い方を優先） */
   private hitTestActionButton(clientX: number, clientY: number): ActionButtonType | null {
-    // 少し余白（+10px）を持たせて親指の端でも反応しやすくする
-    const hitMargin = 10;
+    const hitMargin = 8;
+    const order: ActionButtonType[] = ['attack', 'jump', 'special1', 'special2'];
 
-    const jumpDist = TouchControls.distanceToElementCenter(this.jumpBtn, clientX, clientY);
-    const jumpRadius = this.jumpBtn.getBoundingClientRect().width * 0.5 + hitMargin;
+    let closestAction: ActionButtonType | null = null;
+    let closestDist = Number.POSITIVE_INFINITY;
 
-    const atkDist = TouchControls.distanceToElementCenter(this.attackBtn, clientX, clientY);
-    const atkRadius = this.attackBtn.getBoundingClientRect().width * 0.5 + hitMargin;
-
-    const inJump = jumpDist <= jumpRadius;
-    const inAtk = atkDist <= atkRadius;
-
-    if (inJump && inAtk) {
-      return jumpDist <= atkDist ? 'jump' : 'attack';
+    for (const action of order) {
+      const el = this.buttons[action];
+      const dist = TouchControls.distanceToElementCenter(el, clientX, clientY);
+      const radius = el.getBoundingClientRect().width * 0.5 + hitMargin;
+      if (dist <= radius && dist < closestDist) {
+        closestDist = dist;
+        closestAction = action;
+      }
     }
-    if (inJump) return 'jump';
-    if (inAtk) return 'attack';
-    return null;
+
+    return closestAction;
   }
 
   private syncActionButtonsState(): void {
-    let jumpPressed = false;
-    let attackPressed = false;
+    const pressed: Record<ActionButtonType, boolean> = {
+      attack: false,
+      jump: false,
+      special1: false,
+      special2: false,
+    };
 
     for (const action of this.activeButtonPointers.values()) {
-      if (action === 'jump') jumpPressed = true;
-      if (action === 'attack') attackPressed = true;
+      if (action) {
+        pressed[action] = true;
+      }
     }
 
-    this.jumpBtn.classList.toggle('is-pressed', jumpPressed);
-    this.attackBtn.classList.toggle('is-pressed', attackPressed);
-
-    this.input.setVirtualAction('jump', jumpPressed);
-    this.input.setVirtualAction('attack', attackPressed);
+    (Object.keys(pressed) as ActionButtonType[]).forEach((action) => {
+      const isPressed = pressed[action];
+      this.buttons[action].classList.toggle('is-pressed', isPressed);
+      this.input.setVirtualAction(action, isPressed);
+    });
   }
 
   // ===== グローバルポインターイベント統合 =====
@@ -333,6 +372,17 @@ export class TouchControls {
     this.activeButtonPointers.clear();
     this.syncActionButtonsState();
     this.input.releaseAllVirtualActions();
+  }
+
+  private static createActionButton(
+    modifier: 'a' | 'b' | 'x' | 'y',
+    mainLabel: string,
+    subLabel: string,
+  ): HTMLDivElement {
+    const btn = document.createElement('div');
+    btn.className = `action-btn action-btn--${modifier}`;
+    btn.innerHTML = `<span class="action-btn__key">${mainLabel}</span><span class="action-btn__sub">${subLabel}</span>`;
+    return btn;
   }
 
   private static detectCoarsePointer(): boolean {

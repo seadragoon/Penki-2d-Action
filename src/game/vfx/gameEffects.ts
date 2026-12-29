@@ -203,10 +203,10 @@ export function emitCelebrationSparkles(
   particles: ParticleSystem,
   x: number,
   y: number,
-  preset: 'heal' | 'mikan' | 'sword' | 'one-up' | 'checkpoint' | 'goal',
+  preset: 'heal' | 'mikan' | 'sword' | 'one-up' | 'flame' | 'checkpoint' | 'goal',
 ): void {
   const count =
-    preset === 'goal' || preset === 'one-up'
+    preset === 'goal' || preset === 'one-up' || preset === 'flame'
       ? 16
       : preset === 'mikan' || preset === 'sword'
         ? 14
@@ -220,9 +220,11 @@ export function emitCelebrationSparkles(
           ? [0x38bdf8, 0x7dd3fc, 0xfacc15, 0xffffff]
           : preset === 'one-up'
             ? [0xfacc15, 0xfef08a, 0x2563eb, 0xffffff]
-            : preset === 'checkpoint'
-              ? [0x34d399, 0xfef08a, 0xa7f3d0]
-              : [0xfacc15, 0xf472b6, 0x38bdf8, 0x4ade80];
+            : preset === 'flame'
+              ? [0xef4444, 0xf97316, 0xfacc15, 0xffffff]
+              : preset === 'checkpoint'
+                ? [0x34d399, 0xfef08a, 0xa7f3d0]
+                : [0xfacc15, 0xf472b6, 0x38bdf8, 0x4ade80];
 
   for (let i = 0; i < count; i++) {
     const angle = -Math.PI * 0.15 - Math.random() * Math.PI * 0.7;
@@ -240,6 +242,64 @@ export function emitCelebrationSparkles(
       lifetime: 0.45 + Math.random() * 0.2,
       shape: 'star',
       rotationSpeed: (i % 2 === 0 ? 1 : -1) * 5,
+    });
+  }
+}
+
+/** 火炎放射の放射中に毎フレーム放出する火の粉スター＆上昇スパーク＆薄い熱煙パフ */
+export function emitFlameBreathParticles(
+  particles: ParticleSystem,
+  originX: number,
+  originY: number,
+  direction: 1 | -1,
+  flameLength: number,
+  halfHeight: number,
+  tiltAngleRad = 0.26,
+): void {
+  const len = Math.max(24, flameLength);
+  const cos = Math.cos(tiltAngleRad);
+  const sin = Math.sin(tiltAngleRad);
+
+  // 1. 前方斜め下へ勢いよく吹き飛ぶ火の粉（星または丸）
+  for (let i = 0; i < 2; i++) {
+    const dist = len * (0.15 + Math.random() * 0.85);
+    const spread = (Math.random() - 0.5) * halfHeight * 1.45;
+    const px = originX + direction * (dist * cos) - spread * sin;
+    const py = originY + dist * sin + spread * cos;
+    const speed = 160 + Math.random() * 140;
+    particles.spawn({
+      x: px,
+      y: py,
+      vx: direction * speed * cos,
+      vy: speed * sin + (Math.random() - 0.5) * 45,
+      gravity: -60,
+      drag: 2.2,
+      sizeStart: 4.5 + Math.random() * 3.5,
+      sizeEnd: 1,
+      alphaStart: 0.95,
+      color: i === 0 ? 0xfef08a : 0xf97316,
+      lifetime: 0.24 + Math.random() * 0.14,
+      shape: i === 0 ? 'star' : 'circle',
+      rotationSpeed: direction * 9,
+    });
+  }
+
+  // 2. 先端付近からふわっと立ち上る温かい煙パフ
+  if (Math.random() < 0.55) {
+    const tipDist = len * (0.65 + Math.random() * 0.35);
+    particles.spawn({
+      x: originX + direction * (tipDist * cos),
+      y: originY + tipDist * sin + (Math.random() - 0.5) * halfHeight,
+      vx: direction * (40 + Math.random() * 45),
+      vy: -55 - Math.random() * 35,
+      drag: 3.5,
+      sizeStart: 7 + Math.random() * 4,
+      sizeEnd: 15,
+      alphaStart: 0.32,
+      alphaEnd: 0,
+      color: Math.random() < 0.5 ? 0xfed7aa : 0x64748b,
+      lifetime: 0.36 + Math.random() * 0.12,
+      shape: 'circle',
     });
   }
 }

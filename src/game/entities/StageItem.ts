@@ -8,8 +8,8 @@ import {
 import { getItemTextures } from '../assets/itemAssets';
 import { GIMMICK_CONFIG } from '../config/constants';
 
-/** サポートするステージアイテム種別（'cake': HP回復ケーキ, 'mikan': 無敵＆空中無限ジャンプみかん, 'sword': 装備剣, 'doctor-yellow': 1UPドクターイエロー） */
-export type StageItemKind = 'cake' | 'mikan' | 'sword' | 'doctor-yellow';
+/** サポートするステージアイテム種別（'cake': 回復ケーキ, 'mikan': みかん, 'sword': 剣, 'doctor-yellow': 1UPドクターイエロー, 'chili': 唐辛子） */
+export type StageItemKind = 'cake' | 'mikan' | 'sword' | 'doctor-yellow' | 'chili';
 
 /** アイテムのスポーン配置定義 */
 export interface StageItemSpawnData {
@@ -32,6 +32,8 @@ export interface StageItemTarget {
   activateMikanPower?(durationSec: number): void;
   equipSword?(): void;
   addExtraLife?(count: number): void;
+  unlockSpecial1?(): void;
+  readonly isSpecial1Unlocked?: boolean;
 }
 
 /** アイテム見た目の抽象インターフェース（後からスプライトへ差し替え可能） */
@@ -349,6 +351,76 @@ export class DoctorYellowItemVisual implements IStageItemVisual {
   }
 }
 
+/**
+ * 唐辛子（特殊攻撃1：火炎放射習得）アイテムのビジュアル。
+ * 真っ赤な湾曲したとうがらし＋グリーンのヘタ＋メラメラしたオレンジ＆イエローの光輪。
+ */
+export class ChiliItemVisual implements IStageItemVisual {
+  public readonly view = new Container();
+
+  private readonly halo = new Graphics();
+  private readonly itemRoot = new Container();
+  private readonly chiliGraphic = new Graphics();
+  private readonly sparkleGraphics = new Graphics();
+  private animTimer = 0;
+
+  constructor() {
+    this.halo
+      .circle(0, -15, 20)
+      .fill({ color: 0xef4444, alpha: 0.24 })
+      .circle(0, -15, 13)
+      .fill({ color: 0xfacc15, alpha: 0.28 });
+
+    const g = this.chiliGraphic;
+    // 真っ赤で少し曲がったとうがらし本体
+    g.poly([
+      -3, -24,
+      5, -22,
+      8, -14,
+      6, -6,
+      -1, -1,
+      -8, -3,
+      -3, -9,
+      -2, -16,
+      -6, -21,
+    ])
+      .fill(0xef4444)
+      .stroke({ color: 0x991b1b, width: 1.5 });
+
+    // ツヤっとしたハイライト
+    g.poly([1.5, -20, 4.5, -14, 3.2, -7.5, 1.2, -8, 2.2, -14, 0, -19]).fill({
+      color: 0xfecaca,
+      alpha: 0.8,
+    });
+
+    // グリーンのヘタと茎
+    g.roundRect(-5, -26.5, 10, 4.5, 2)
+      .fill(0x22c55e)
+      .stroke({ color: 0x166534, width: 1.2 });
+    g.poly([-1, -26, 2, -31, 4.5, -29.5, 1.5, -25.5]).fill(0x16a34a);
+
+    this.itemRoot.addChild(this.chiliGraphic);
+    this.view.addChild(this.halo, this.itemRoot, this.sparkleGraphics);
+  }
+
+  public update(bobOffsetY: number, collectProgress: number | null, dt: number): void {
+    this.animTimer += dt;
+    const pulse = 1 + Math.sin(this.animTimer * 6.5) * 0.1;
+    this.halo.scale.set(pulse, pulse);
+
+    updateFloatingItemVisual(
+      this.view,
+      this.halo,
+      this.itemRoot,
+      this.sparkleGraphics,
+      bobOffsetY,
+      collectProgress,
+      0xef4444,
+      0xfacc15,
+    );
+  }
+}
+
 /** アイテム種別に応じた見た目インスタンスを生成するヘルパー（宝箱開封ショーケースでも利用） */
 export function createStageItemVisual(kind: StageItemKind): IStageItemVisual {
   switch (kind) {
@@ -358,6 +430,8 @@ export function createStageItemVisual(kind: StageItemKind): IStageItemVisual {
       return new MikanItemVisual();
     case 'doctor-yellow':
       return new DoctorYellowItemVisual();
+    case 'chili':
+      return new ChiliItemVisual();
     case 'cake':
       return new CakeItemVisual();
   }
@@ -648,6 +722,38 @@ export class DoctorYellowItem extends BaseStageItem {
   }
 }
 
+/**
+ * 5. 技習得アイテム：唐辛子（ChiliItem）
+ * - 食べると特殊攻撃1「火炎放射」を永続習得し、MPゲージが解放される
+ */
+export class ChiliItem extends BaseStageItem {
+  public readonly kind = 'chili' as const;
+
+  constructor(id: string, data: StageItemSpawnData, visual?: IStageItemVisual) {
+    super({
+      id,
+      x: data.x,
+      y: data.y,
+      width: GIMMICK_CONFIG.chili.width,
+      height: GIMMICK_CONFIG.chili.height,
+      bobAmplitude: GIMMICK_CONFIG.chili.bobAmplitude,
+      bobAngularSpeed: GIMMICK_CONFIG.chili.bobAngularSpeed,
+      collectDuration: GIMMICK_CONFIG.chili.collectDuration,
+      visual: visual ?? new ChiliItemVisual(),
+    });
+  }
+
+  public tryCollectBy(target: StageItemTarget): boolean {
+    if (!this.isActive || target.hp <= 0) return false;
+    if (target.isSpecial1Unlocked) return false;
+    if (!intersectsAABB(target.bounds, this.bounds)) return false;
+
+    if (!this.collect()) return false;
+    target.unlockSpecial1?.();
+    return true;
+  }
+}
+
 /** スポーン設定から対応するアイテムインスタンスを生成するファクトリ */
 export function createStageItem(
   id: string,
@@ -661,6 +767,8 @@ export function createStageItem(
       return new SwordItem(id, data, visual);
     case 'doctor-yellow':
       return new DoctorYellowItem(id, data, visual);
+    case 'chili':
+      return new ChiliItem(id, data, visual);
     case 'cake':
       return new CakeItem(id, data, visual);
   }

@@ -6,7 +6,15 @@ import { DEFAULT_KEY_BINDINGS, GIMMICK_CONFIG, PLAYER_CONFIG } from '../../confi
 import { Checkpoint, MovingPlatform, SpikeHazard, TreasureChest } from '../Gimmicks';
 import { Player } from '../Player';
 import type { ICharacterVisual } from '../PlayerVisual';
-import { CakeItem, DoctorYellowItem, DroppedSword, MikanItem, SwordItem } from '../StageItem';
+import { FlameBreath } from '../FlameBreath';
+import {
+  CakeItem,
+  ChiliItem,
+  DoctorYellowItem,
+  DroppedSword,
+  MikanItem,
+  SwordItem,
+} from '../StageItem';
 import { SwordShockwave } from '../SwordShockwave';
 
 beforeAll(() => {
@@ -580,5 +588,61 @@ describe('ステージギミック（SpikeHazard / MovingPlatform / Checkpoint�
     dyItem.reset();
     expect(dyItem.isActive).toBe(true);
     expect(dyItem.container.visible).toBe(true);
+  });
+
+  it('ChiliItem & MP / 火炎放射: 習得前はMPゲージ無し、唐辛子で永続習得するとMP満タン解放→消費して火炎放射→通常攻撃ヒットでMP回復', () => {
+    const { player, input: inp } = createTestPlayer();
+    const floor = { x: 0, y: 500, width: 1200, height: 80 };
+    player.spawnAt(200, 500 - player.height);
+
+    // 1. 習得前は MP ゲージ無し・special1 発動不可
+    expect(player.hasMpGauge).toBe(false);
+    expect(player.isSpecial1Unlocked).toBe(false);
+    expect(player.tryStartAttack('special1')).toBe(false);
+
+    // 2. 唐辛子を食べると火炎放射を習得し、MPゲージが maxMp (10) で解放される
+    const chili = new ChiliItem('chili-1', { kind: 'chili', x: 204, y: 470 });
+    expect(chili.tryCollectBy(player)).toBe(true);
+    expect(player.hasMpGauge).toBe(true);
+    expect(player.isSpecial1Unlocked).toBe(true);
+    expect(player.maxMp).toBe(10);
+    expect(player.mp).toBe(10);
+    // すでに習得済みなら2つ目は食べない
+    const chili2 = new ChiliItem('chili-2', { kind: 'chili', x: 204, y: 470 });
+    expect(chili2.tryCollectBy(player)).toBe(false);
+
+    // 3. spawnAt (リスポーンやステージ遷移) を呼んでも一度覚えた火炎放射は消えない
+    player.spawnAt(220, 500 - player.height, true, true);
+    expect(player.isSpecial1Unlocked).toBe(true);
+    expect(player.hasMpGauge).toBe(true);
+
+    // 4. special1 (X) を押すと MP を消費して火炎放射を発動する
+    expect(player.tryStartAttack('special1')).toBe(true);
+    expect(player.mp).toBe(10 - PLAYER_CONFIG.flameBreathMpCost);
+
+    const ev = player.consumePendingFlameBreath();
+    expect(ev).not.toBeNull();
+    const flame = new FlameBreath({
+      id: 'flame-1',
+      ...ev!,
+    });
+    flame.fixedUpdate(0.15, ev!.originX, ev!.originY);
+    expect(flame.isAlive).toBe(true);
+    expect(flame.bounds.width).toBeGreaterThan(80);
+
+    // 5. 通常攻撃ヒット時に restoreMp(1) で MP が 1 回復し、上限 10 を超えない
+    const mpAfterSkill = player.mp;
+    expect(player.restoreMp(PLAYER_CONFIG.mpGainOnNormalHit)).toBe(1);
+    expect(player.mp).toBe(mpAfterSkill + 1);
+    player.restoreMp(99);
+    expect(player.mp).toBe(10);
+
+    // 炎の持続時間が終了すると自動消滅する
+    flame.fixedUpdate(PLAYER_CONFIG.flameBreathDuration + 0.1, ev!.originX, ev!.originY);
+    expect(flame.isAlive).toBe(false);
+
+    // 未使用警告防止のため1フレームだけ更新
+    player.fixedUpdate(DT, inp, [floor]);
+    inp.endFrame();
   });
 });

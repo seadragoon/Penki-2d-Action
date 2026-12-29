@@ -468,6 +468,11 @@ const CHEST_REVEAL_META: Record<
     badgeBorder: 0xfacc15,
     rayColor: 0xfef08a,
   },
+  chili: {
+    label: '★ かえんほうしゃ 習得！ ★',
+    badgeBorder: 0xef4444,
+    rayColor: 0xfb923c,
+  },
 };
 
 /**

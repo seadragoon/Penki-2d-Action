@@ -20,6 +20,12 @@ export interface GameHudState {
   isTouchDevice: boolean;
   /** 剣を装備中か（ステータスアイコン表示用） */
   hasSword?: boolean;
+  /** 特殊攻撃を1つでも習得しており MP ゲージを表示するか */
+  hasMpGauge?: boolean;
+  /** 現在の MP */
+  mp?: number;
+  /** 最大 MP（既定 10） */
+  maxMp?: number;
   /** みかんパワーアップ（無敵＆空中無限ジャンプ）の残り秒数 */
   mikanPowerRemaining?: number;
   /** F2デバッグON時などに表示するプレイヤー状態タグ */
@@ -92,6 +98,13 @@ export class GameHud {
 
   private readonly hintContainer = new Container();
   private readonly hintText: Text;
+
+  /** MP ゲージ（特殊攻撃を1つでも習得するまでは非表示） */
+  private readonly mpContainer = new Container();
+  private readonly mpGaugeGraphics = new Graphics();
+  private readonly mpValueText: Text;
+  private lastMp = -1;
+  private mpPopTimer = 0;
 
   /** みかんパワーアップ中の残り時間ゲージバー（右上スコアカード直下） */
   private readonly mikanBuffContainer = new Container();
@@ -203,15 +216,50 @@ export class GameHud {
       .fill({ color: 0x0f172a, alpha: 0.54 });
 
     this.hintText = new Text({
-      text: '移動: ←→/AD  ジャンプ: Space/Z  攻撃: X/J  ポーズ: Esc/P  判定表示: F2',
+      text: '移動: ←→/AD  ジャンプ(B): Space/Z  攻撃(A): X/J  特殊1(X): C/K  ポーズ: Esc/P',
       style: new TextStyle({
         fontFamily: 'sans-serif',
-        fontSize: 11.5,
+        fontSize: 11.2,
         fill: 0xe2e8f0,
       }),
     });
     this.hintText.position.set(26, 106);
     this.hintContainer.addChild(hintBg, this.hintText);
+
+    // MPゲージ（特殊攻撃習得後に左上カード直下へ出現）
+    this.mpContainer.position.set(16, 102);
+    this.mpContainer.visible = false;
+
+    const mpBg = new Graphics();
+    mpBg
+      .roundRect(0, 0, 326, 30, 11)
+      .fill({ color: 0x0f172a, alpha: 0.82 })
+      .stroke({ color: 0x38bdf8, width: 2, alpha: 0.8 });
+
+    const mpLabel = new Text({
+      text: 'MP',
+      style: new TextStyle({
+        fontFamily: 'sans-serif',
+        fontSize: 12.5,
+        fontWeight: 'bold',
+        fill: 0x7dd3fc,
+      }),
+    });
+    mpLabel.position.set(12, 7);
+
+    this.mpValueText = new Text({
+      text: '0/10',
+      style: new TextStyle({
+        fontFamily: 'monospace',
+        fontSize: 12.5,
+        fontWeight: 'bold',
+        fill: 0xfef08a,
+      }),
+    });
+    this.mpValueText.anchor.set(1, 0);
+    this.mpValueText.position.set(314, 7);
+
+    this.mpContainer.addChild(mpBg, mpLabel, this.mpGaugeGraphics, this.mpValueText);
 
     // ===== 2. 右上スコア・タイム＆ポーズボタン =====
     const rightCard = new Graphics();
@@ -340,6 +388,7 @@ export class GameHud {
       this.statusTagText,
       this.stageTitleText,
       this.progressBarGraphics,
+      this.mpContainer,
       this.hintContainer,
       rightCard,
       scoreLabel,
@@ -454,6 +503,64 @@ export class GameHud {
 
     // 8. 剣装備ステータスアイコンの更新
     this.updateSwordBadge(Boolean(state.hasSword), dt);
+
+    // 9. MPゲージ（特殊攻撃習得前は無表示）の更新
+    this.updateMpGauge(
+      Boolean(state.hasMpGauge),
+      state.mp ?? 0,
+      state.maxMp ?? 10,
+      dt,
+    );
+  }
+
+  private updateMpGauge(
+    visible: boolean,
+    mp: number,
+    maxMp: number,
+    dt: number,
+  ): void {
+    this.mpContainer.visible = visible;
+    // MPゲージが出ている間はPC操作ヒント帯を少し下へずらして重なりを防ぐ
+    this.hintContainer.position.y = visible ? 36 : 0;
+
+    if (!visible) return;
+
+    const safeMax = Math.max(1, maxMp);
+    const clampedMp = Math.max(0, Math.min(safeMax, Math.floor(mp)));
+
+    if (this.lastMp !== clampedMp) {
+      if (this.lastMp !== -1 && clampedMp > this.lastMp) {
+        this.mpPopTimer = 0.18;
+      }
+      this.lastMp = clampedMp;
+      this.mpValueText.text = `${clampedMp}/${safeMax}`;
+    }
+
+    if (this.mpPopTimer > 0) {
+      this.mpPopTimer = Math.max(0, this.mpPopTimer - dt);
+      const p = 1 - this.mpPopTimer / 0.18;
+      const s = 1 + Math.sin(p * Math.PI) * 0.14;
+      this.mpValueText.scale.set(s, s);
+    } else {
+      this.mpValueText.scale.set(1, 1);
+    }
+
+    const barX = 44;
+    const barY = 9;
+    const barW = 212;
+    const barH = 12;
+    const gap = 3;
+    const segW = (barW - gap * (safeMax - 1)) / safeMax;
+
+    this.mpGaugeGraphics.clear();
+    for (let i = 0; i < safeMax; i++) {
+      const sx = barX + i * (segW + gap);
+      const filled = i < clampedMp;
+      this.mpGaugeGraphics
+        .roundRect(sx, barY, segW, barH, 3)
+        .fill(filled ? 0x38bdf8 : 0x1e293b)
+        .stroke({ color: filled ? 0xe0f2fe : 0x475569, width: 1 });
+    }
   }
 
   private updateSwordBadge(equipped: boolean, dt: number): void {

@@ -74,6 +74,10 @@ export class Player {
   public readonly maxHp = PLAYER_CONFIG.maxHp;
   public hp: number = PLAYER_CONFIG.maxHp;
 
+  /** MP 管理（特殊攻撃を1つでも習得するまではゲージ非表示） */
+  public readonly maxMp = PLAYER_CONFIG.maxMp;
+  public mp = 0;
+
   /** 現フレームの入力キャッシュ（各 State から参照） */
   public moveAxis = 0;
   public isJumpHeld = false;
@@ -108,6 +112,8 @@ export class Player {
   private swordChargeTimer = 0;
   private pendingSwordDrop: { x: number; y: number; launchDir: -1 | 1 } | null = null;
   private pendingShockwave: { x: number; y: number; direction: 1 | -1 } | null = null;
+  private pendingFlameBreath: { originX: number; originY: number; direction: 1 | -1 } | null = null;
+  private specialAttackCooldownTimer = 0;
 
   private visual: ICharacterVisual;
 
@@ -205,6 +211,50 @@ export class Player {
     return ev;
   }
 
+  /** 特殊攻撃1（火炎放射）の発射イベントを1回取り出す */
+  public consumePendingFlameBreath(): {
+    originX: number;
+    originY: number;
+    direction: 1 | -1;
+  } | null {
+    const ev = this.pendingFlameBreath;
+    this.pendingFlameBreath = null;
+    return ev;
+  }
+
+  /** いずれかの特殊攻撃を習得しており MP ゲージが表示される状態か */
+  public get hasMpGauge(): boolean {
+    return this.unlockedSpecialSlots.size > 0;
+  }
+
+  /** 特殊攻撃1（火炎放射）を習得済みか */
+  public get isSpecial1Unlocked(): boolean {
+    return this.unlockedSpecialSlots.has('special1');
+  }
+
+  /** 特殊攻撃2を習得済みか */
+  public get isSpecial2Unlocked(): boolean {
+    return this.unlockedSpecialSlots.has('special2');
+  }
+
+  /** 唐辛子を食べて特殊攻撃1「火炎放射」を永続習得する（初回習得時は MP を満タンにする） */
+  public unlockSpecial1(): void {
+    const wasUnlocked = this.unlockedSpecialSlots.has('special1');
+    const hadAnySkill = this.unlockedSpecialSlots.size > 0;
+    this.unlockedSpecialSlots.add('special1');
+    if (!wasUnlocked && !hadAnySkill) {
+      this.mp = this.maxMp;
+    }
+  }
+
+  /** 通常攻撃ヒット時などに MP を回復する（上限 maxMp） */
+  public restoreMp(amount: number): number {
+    if (!this.hasMpGauge || amount <= 0 || this.hp <= 0) return 0;
+    const prev = this.mp;
+    this.mp = Math.min(this.maxMp, this.mp + amount);
+    return this.mp - prev;
+  }
+
   /** 剣を装備する（通常攻撃が2倍リーチの剣スラッシュへ変化） */
   public equipSword(): void {
     if (this.hp <= 0) return;
@@ -286,6 +336,8 @@ export class Player {
     }
     this.pendingSwordDrop = null;
     this.pendingShockwave = null;
+    this.pendingFlameBreath = null;
+    this.specialAttackCooldownTimer = 0;
     this.resetSwordCharge();
 
     this.coyoteTimer = 0;
@@ -463,6 +515,9 @@ export class Player {
     if (this.attackCooldownTimer > 0) {
       this.attackCooldownTimer = Math.max(0, this.attackCooldownTimer - dt);
     }
+    if (this.specialAttackCooldownTimer > 0) {
+      this.specialAttackCooldownTimer = Math.max(0, this.specialAttackCooldownTimer - dt);
+    }
 
     // 2. 接地中はコヨーテタイムを満タンに維持し空中ジャンプ回数をリセット（被弾硬直中を除く）
     if (this.grounded && !this.isHurtStunned) {
@@ -608,7 +663,24 @@ export class Player {
       return true;
     }
 
-    // special1 / special2 は今後の特殊攻撃実装時にここへ分岐を追加する
+    if (slot === 'special1') {
+      if (this.specialAttackCooldownTimer > 0) return false;
+      const cost = PLAYER_CONFIG.flameBreathMpCost;
+      if (this.mp < cost) return false;
+
+      this.mp -= cost;
+      this.specialAttackCooldownTimer = PLAYER_CONFIG.flameBreathCooldown;
+      const mouthX = this.facing === 1 ? this.x + this.width - 2 : this.x + 2;
+      const mouthY = this.y + Math.round(this.height * 0.25);
+      this.pendingFlameBreath = {
+        originX: mouthX,
+        originY: mouthY,
+        direction: this.facing,
+      };
+      return true;
+    }
+
+    // special2 は今後の特殊攻撃実装時にここへ分岐を追加する
     return false;
   }
 

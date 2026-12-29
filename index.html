@@ -146,13 +146,13 @@
         );
       }
 
-      /* 右側：アクションボタン群（左下＝ジャンプ、右上＝攻撃） */
+      /* 右側：ABXY ダイヤモンド4ボタン（A:右=攻撃, B:下=ジャンプ, X:上=特殊1, Y:左=特殊2） */
       .action-buttons-zone {
         position: absolute;
-        right: max(20px, calc(env(safe-area-inset-right, 0px) + 14px));
-        bottom: max(18px, calc(env(safe-area-inset-bottom, 0px) + 12px));
-        width: 184px;
-        height: 172px;
+        right: max(22px, calc(env(safe-area-inset-right, 0px) + 14px));
+        bottom: max(16px, calc(env(safe-area-inset-bottom, 0px) + 10px));
+        width: 204px;
+        height: 204px;
         pointer-events: auto;
         touch-action: none;
       }
@@ -160,47 +160,99 @@
       .action-btn {
         position: absolute;
         border-radius: 50%;
+        width: 66px;
+        height: 66px;
         display: flex;
+        flex-direction: column;
         align-items: center;
         justify-content: center;
+        gap: 1px;
         font-weight: 800;
-        letter-spacing: 0.04em;
-        color: rgba(255, 255, 255, 0.92);
-        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
-        box-shadow: 0 5px 16px rgba(0, 0, 0, 0.4);
+        color: rgba(255, 255, 255, 0.94);
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+        box-shadow: 0 5px 16px rgba(0, 0, 0, 0.42);
         transform: scale(1);
-        transition: transform 0.06s ease, filter 0.06s ease;
+        transition: transform 0.06s ease, filter 0.06s ease, opacity 0.15s ease;
         touch-action: none;
       }
 
-      /* 左下：ジャンプボタン */
-      .action-btn--jump {
-        left: 6px;
-        bottom: 4px;
-        width: 80px;
-        height: 80px;
-        font-size: 14px;
-        background: radial-gradient(
-          circle at 35% 30%,
-          rgba(56, 189, 248, 0.72),
-          rgba(2, 132, 199, 0.68)
-        );
-        border: 2.5px solid rgba(186, 230, 253, 0.68);
+      .action-btn__key {
+        font-size: 18px;
+        line-height: 1;
       }
 
-      /* 右上：攻撃ボタン */
-      .action-btn--attack {
-        right: 4px;
-        top: 6px;
-        width: 74px;
-        height: 74px;
-        font-size: 14px;
+      .action-btn__sub {
+        font-size: 9.5px;
+        line-height: 1;
+        letter-spacing: 0.03em;
+        opacity: 0.9;
+      }
+
+      /* A (右): 通常こうげき */
+      .action-btn--a {
+        right: 2px;
+        top: 69px;
+        width: 68px;
+        height: 68px;
         background: radial-gradient(
           circle at 35% 30%,
-          rgba(251, 146, 60, 0.72),
-          rgba(225, 29, 72, 0.66)
+          rgba(251, 146, 60, 0.78),
+          rgba(225, 29, 72, 0.72)
         );
-        border: 2.5px solid rgba(254, 215, 170, 0.68);
+        border: 2.5px solid rgba(254, 215, 170, 0.76);
+      }
+
+      /* B (下): ジャンプ */
+      .action-btn--b {
+        left: 68px;
+        bottom: 2px;
+        width: 68px;
+        height: 68px;
+        background: radial-gradient(
+          circle at 35% 30%,
+          rgba(56, 189, 248, 0.78),
+          rgba(2, 132, 199, 0.72)
+        );
+        border: 2.5px solid rgba(186, 230, 253, 0.76);
+      }
+
+      /* X (上): 特殊攻撃1（火炎放射） */
+      .action-btn--x {
+        left: 69px;
+        top: 2px;
+        background: radial-gradient(
+          circle at 35% 30%,
+          rgba(250, 204, 21, 0.8),
+          rgba(239, 68, 68, 0.76)
+        );
+        border: 2.5px solid rgba(254, 240, 138, 0.8);
+      }
+
+      /* Y (左): 特殊攻撃2（保留） */
+      .action-btn--y {
+        left: 2px;
+        top: 69px;
+        background: radial-gradient(
+          circle at 35% 30%,
+          rgba(192, 132, 252, 0.76),
+          rgba(109, 40, 217, 0.72)
+        );
+        border: 2.5px solid rgba(233, 213, 255, 0.75);
+      }
+
+      .action-btn.is-locked {
+        background: radial-gradient(
+          circle at 35% 30%,
+          rgba(71, 85, 105, 0.45),
+          rgba(15, 23, 42, 0.55)
+        );
+        border-color: rgba(148, 163, 184, 0.35);
+        color: rgba(203, 213, 225, 0.45);
+        opacity: 0.72;
+      }
+
+      .action-btn.is-depleted {
+        filter: saturate(0.35) brightness(0.75);
       }
 
       .action-btn.is-pressed {

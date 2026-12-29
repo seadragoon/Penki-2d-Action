@@ -15,8 +15,9 @@ import {
 import { ParticleSystem } from '../../engine/vfx/ParticleSystem';
 import { getBgmIdForTheme } from '../audio/gameSounds';
 import { GIMMICK_CONFIG, PLAYER_CONFIG, SCORE_CONFIG } from '../config/constants';
-import type { Enemy } from '../entities/Enemy';
+import { Enemy } from '../entities/Enemy';
 import { createEnemy } from '../entities/EnemyTypes';
+import { FlameBreath } from '../entities/FlameBreath';
 import {
   Checkpoint,
   MovingPlatform,
@@ -28,6 +29,7 @@ import {
   createStageItem,
   DroppedSword,
   type BaseStageItem,
+  type StageItemKind,
 } from '../entities/StageItem';
 import { SwordShockwave } from '../entities/SwordShockwave';
 import { isOneWayPlatform, type StageData } from '../level/StageTypes';
@@ -41,6 +43,7 @@ import { FloatingTextSystem } from '../vfx/FloatingTextSystem';
 import {
   emitAttackHitEffect,
   emitCelebrationSparkles,
+  emitFlameBreathParticles,
   emitFootDust,
   emitPlayerHurtEffect,
   emitStompBounceEffect,
@@ -94,6 +97,8 @@ export class GameScene extends Scene {
   private droppedSwords: DroppedSword[] = [];
   private shockwaves: SwordShockwave[] = [];
   private shockwaveCounter = 0;
+  private flameBreaths: FlameBreath[] = [];
+  private flameBreathCounter = 0;
   private enemies: Enemy[] = [];
   private readonly enemyById = new Map<string, Enemy>();
 
@@ -339,6 +344,8 @@ export class GameScene extends Scene {
     );
     this.spawnPendingShockwave();
     this.updateShockwaves(dt);
+    this.spawnPendingFlameBreath();
+    this.updateFlameBreaths(dt);
 
     // 3. 敵キャラクター群の移動・AI更新
     this.updateEnemies(dt);
@@ -532,7 +539,7 @@ export class GameScene extends Scene {
   /** 宝箱から獲得したアイテムの効果・スコア・演出を適用する */
   private applyChestReward(
     chest: TreasureChest,
-    kind: 'sword' | 'mikan' | 'cake' | 'doctor-yellow',
+    kind: StageItemKind,
   ): void {
     const cx = chest.bounds.x + chest.bounds.width * 0.5;
     const cy = chest.bounds.y;
@@ -558,6 +565,15 @@ export class GameScene extends Scene {
       emitCelebrationSparkles(this.particles, cx, cy, 'one-up');
       this.spawnOneUpPopup();
       this.game.sound?.playSe('one-up');
+      this.refreshHud(0);
+      return;
+    }
+
+    if (kind === 'chili') {
+      this.player.unlockSpecial1();
+      emitCelebrationSparkles(this.particles, cx, cy, 'flame');
+      this.spawnSkillLearnPopup('かえんほうしゃ 習得!');
+      this.game.sound?.playSe('skill-learn');
       this.refreshHud(0);
       return;
     }
@@ -642,6 +658,55 @@ export class GameScene extends Scene {
     this.itemLayer.addChild(wave.container);
     this.game.sound?.playSe('sword-shockwave');
     this.camera.shake(2.5, 0.09);
+  }
+
+  /** 特殊攻撃1（火炎放射）の発射イベントを受け取って FlameBreath を生成する */
+  private spawnPendingFlameBreath(): void {
+    const ev = this.player.consumePendingFlameBreath();
+    if (!ev || this.player.hp <= 0) return;
+
+    this.flameBreathCounter++;
+    const flame = new FlameBreath({
+      id: `${this.currentStage.id}-flame-${this.flameBreathCounter}`,
+      originX: ev.originX,
+      originY: ev.originY,
+      direction: ev.direction,
+    });
+    this.flameBreaths.push(flame);
+    this.itemLayer.addChild(flame.container);
+    this.game.sound?.playSe('flame-breath');
+    this.camera.shake(3.4, 0.16);
+  }
+
+  /** 発動中の火炎放射をプレイヤー口元に追従更新し、終了したものを破棄する */
+  private updateFlameBreaths(dt: number): void {
+    if (this.flameBreaths.length === 0) return;
+
+    let writeIdx = 0;
+    for (let i = 0; i < this.flameBreaths.length; i++) {
+      const flame = this.flameBreaths[i]!;
+      const mouthX =
+        flame.direction === 1 ? this.player.x + this.player.width - 2 : this.player.x + 2;
+      const mouthY = this.player.y + Math.round(this.player.height * 0.25);
+      flame.fixedUpdate(dt, mouthX, mouthY);
+
+      if (!flame.isAlive) {
+        this.itemLayer.removeChild(flame.container);
+        flame.container.destroy({ children: true });
+      } else {
+        emitFlameBreathParticles(
+          this.particles,
+          mouthX,
+          mouthY,
+          flame.direction,
+          flame.flameLength,
+          flame.flameHalfHeight,
+          FlameBreath.TILT_ANGLE_RAD,
+        );
+        this.flameBreaths[writeIdx++] = flame;
+      }
+    }
+    this.flameBreaths.length = writeIdx;
   }
 
   /** 飛行中の剣衝撃波の移動と寿命・壁衝突消滅を更新する */
@@ -773,6 +838,16 @@ export class GameScene extends Scene {
           );
           this.spawnOneUpPopup();
           this.game.sound?.playSe('one-up');
+        } else if (item.kind === 'chili') {
+          this.addScore(SCORE_CONFIG.chiliCollect);
+          emitCelebrationSparkles(
+            this.particles,
+            this.player.centerX,
+            this.player.centerY,
+            'flame',
+          );
+          this.spawnSkillLearnPopup('かえんほうしゃ 習得!');
+          this.game.sound?.playSe('skill-learn');
         } else {
           this.addScore(SCORE_CONFIG.cakeCollect);
           emitCelebrationSparkles(
@@ -838,11 +913,18 @@ export class GameScene extends Scene {
     // 1. 落下中の踏みつけ攻撃を接触ダメージより先に判定・解決する
     this.resolveStompAttacks();
 
-    // 2. 羽スイング・剣スラッシュ・前方衝撃波および敵接触・トゲダメージの Hitbox / Hurtbox 解決
+    // 2. 羽スイング・剣スラッシュ・前方衝撃波・火炎放射および敵接触・トゲダメージの Hitbox / Hurtbox 解決
     const shockwaveHits = this.shockwaves
       .filter((w) => w.isAlive)
       .map((w) => w.hitbox);
-    const playerHits = [...this.player.getActiveHitboxes(), ...shockwaveHits];
+    const flameHits = this.flameBreaths
+      .filter((f) => f.isAlive)
+      .map((f) => f.hitbox);
+    const playerHits = [
+      ...this.player.getActiveHitboxes(),
+      ...shockwaveHits,
+      ...flameHits,
+    ];
     if (playerHits.length === 0 && this.stageHitboxes.length === 0) {
       return;
     }
@@ -872,6 +954,10 @@ export class GameScene extends Scene {
           const wasAlive = targetEnemy.isAlive;
           if (targetEnemy.takeDamage(ev.damage, ev.knockbackDir)) {
             enemyDamaged = true;
+            // 通常攻撃（羽スイング・剣スラッシュ・剣溜め衝撃波）が敵にヒットしたら MP を +1 回復
+            if (ev.hitbox.skillId !== 'flame-breath') {
+              this.player.restoreMp(PLAYER_CONFIG.mpGainOnNormalHit);
+            }
             const defeated = wasAlive && !targetEnemy.isAlive;
             if (defeated) {
               this.addScore(SCORE_CONFIG.enemyDefeat[targetEnemy.kind]);
@@ -928,6 +1014,8 @@ export class GameScene extends Scene {
       const wasAlive = enemy.isAlive;
       const knockbackDir: -1 | 1 = enemy.centerX >= this.player.centerX ? 1 : -1;
       enemy.takeDamage(PLAYER_CONFIG.stompDamage, knockbackDir, true);
+      // 踏みつけ攻撃でも MP を +1 回復
+      this.player.restoreMp(PLAYER_CONFIG.mpGainOnNormalHit);
       const defeated = wasAlive && !enemy.isAlive;
       if (defeated) {
         anyDefeated = true;
@@ -1149,6 +1237,14 @@ export class GameScene extends Scene {
     this.shockwaves = [];
   }
 
+  private clearFlameBreaths(): void {
+    for (const flame of this.flameBreaths) {
+      this.itemLayer.removeChild(flame.container);
+      flame.container.destroy({ children: true });
+    }
+    this.flameBreaths = [];
+  }
+
   /** プレイヤーの頭上に「1UP」ポップアップを表示する */
   private spawnOneUpPopup(): void {
     this.floatingTexts.spawn({
@@ -1163,11 +1259,27 @@ export class GameScene extends Scene {
     });
   }
 
+  /** プレイヤーの頭上に技習得ポップアップを表示する */
+  private spawnSkillLearnPopup(label: string): void {
+    this.floatingTexts.spawn({
+      text: label,
+      x: this.player.centerX,
+      y: this.player.y - 18,
+      fill: 0xfef08a,
+      strokeColor: 0xb91c1c,
+      fontSize: 22,
+      riseSpeed: 54,
+      lifetime: 1.45,
+    });
+  }
+
   private respawnPlayer(resetEquipment = true): void {
     this.hitstopTimer = 0;
     this.particles.clear();
     this.floatingTexts.clear();
     this.clearDroppedSwords();
+    this.clearShockwaves();
+    this.clearFlameBreaths();
     this.clearShockwaves();
     this.player.spawnAt(
       this.activeRespawnPos.x,
@@ -1390,11 +1502,21 @@ export class GameScene extends Scene {
         hasReachedCheckpoint: this.hasReachedCheckpoint,
         isTouchDevice: this.game.touch.isTouchDevice,
         hasSword: this.player.hasSword,
+        hasMpGauge: this.player.hasMpGauge,
+        mp: this.player.mp,
+        maxMp: this.player.maxMp,
         mikanPowerRemaining: this.player.mikanPowerRemaining,
         debugStateLabel,
       },
       dt,
     );
+
+    this.game.touch.setSpecialButtonsState?.({
+      special1Unlocked: this.player.isSpecial1Unlocked,
+      special1Ready: this.player.mp >= PLAYER_CONFIG.flameBreathMpCost,
+      special2Unlocked: this.player.isSpecial2Unlocked,
+      special2Ready: false,
+    });
   }
 
   /** Hitbox / Hurtbox / 地形AABB を色分けワイヤーフレームで可視化する（F2デバッグ機能） */
@@ -1478,13 +1600,17 @@ export class GameScene extends Scene {
         .stroke({ color: 0x38bdf8, width: 1.8, alpha: 0.9 });
     }
 
-    // 6. アクティブな攻撃判定・衝撃波・トゲ Hitbox 群（ピンク・マゼンタ）
+    // 6. アクティブな攻撃判定・衝撃波・火炎放射・トゲ Hitbox 群（ピンク・マゼンタ）
     const activeShockwaveHits = this.shockwaves
       .filter((w) => w.isAlive)
       .map((w) => w.hitbox);
+    const activeFlameHits = this.flameBreaths
+      .filter((f) => f.isAlive)
+      .map((f) => f.hitbox);
     const activeAttacks = [
       ...this.player.getActiveHitboxes(),
       ...activeShockwaveHits,
+      ...activeFlameHits,
       ...this.stageHitboxes,
     ];
     for (const atk of activeAttacks) {

@@ -18,6 +18,8 @@ export type GameSeId =
   | 'sword-shockwave'
   | 'sword-equip'
   | 'sword-drop'
+  | 'flame-breath'
+  | 'skill-learn'
   | 'chest-open'
   | 'enemy-hit'
   | 'enemy-defeat'
@@ -143,6 +145,31 @@ export function registerDefaultGameSounds(soundManager: SoundManager): void {
     synthesizeWav(0.28, [
       { startSec: 0, durationSec: 0.11, freqStart: 440, freqEnd: 740, wave: 'triangle', gain: 0.42 },
       { startSec: 0.1, durationSec: 0.17, freqStart: 740, freqEnd: 310, wave: 'sine', gain: 0.4 },
+    ]),
+  );
+
+  // 3e. 特殊攻撃1：火炎放射（ボォォォッ！）
+  soundManager.registerBuffer(
+    'flame-breath',
+    'se',
+    synthesizeWav(0.55, [
+      { startSec: 0, durationSec: 0.54, freqStart: 520, freqEnd: 180, wave: 'noise', gain: 0.42, attackSec: 0.04 },
+      { startSec: 0, durationSec: 0.42, freqStart: 190, freqEnd: 110, wave: 'softSquare', gain: 0.24, attackSec: 0.05 },
+      { startSec: 0.06, durationSec: 0.36, freqStart: 320, freqEnd: 150, wave: 'noise', gain: 0.26, attackSec: 0.06 },
+    ]),
+  );
+
+  // 3f. 技習得ファンファーレ（唐辛子：アツくてワクワクする上昇和音♪）
+  soundManager.registerBuffer(
+    'skill-learn',
+    'se',
+    synthesizeWav(0.68, [
+      { startSec: 0.0, durationSec: 0.1, freqStart: 523.25, wave: 'triangle', gain: 0.48 },
+      { startSec: 0.09, durationSec: 0.1, freqStart: 659.25, wave: 'triangle', gain: 0.5 },
+      { startSec: 0.18, durationSec: 0.1, freqStart: 783.99, wave: 'triangle', gain: 0.52 },
+      { startSec: 0.28, durationSec: 0.12, freqStart: 1046.5, wave: 'triangle', gain: 0.55 },
+      { startSec: 0.28, durationSec: 0.38, freqStart: 1318.51, wave: 'sine', gain: 0.32 },
+      { startSec: 0.38, durationSec: 0.28, freqStart: 1567.98, wave: 'sine', gain: 0.46 },
     ]),
   );
 

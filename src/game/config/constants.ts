@@ -123,6 +123,24 @@ export const PLAYER_CONFIG = {
   hurtStunDuration: 0.22,
   /** 被弾後の無敵時間（点滅持続時間, 秒） */
   invincibleDuration: 1.2,
+
+  // ===== MP & 特殊攻撃パラメータ =====
+  /** 最大MP */
+  maxMp: 10,
+  /** 通常攻撃（羽スイング・剣スラッシュ・衝撃波）が敵にヒットした際のMP回復量 */
+  mpGainOnNormalHit: 1,
+
+  /** 特殊攻撃1：火炎放射（唐辛子で習得） */
+  flameBreathMpCost: 2,
+  flameBreathDamage: 2,
+  /** 火炎放射の持続時間 (秒) */
+  flameBreathDuration: 0.55,
+  /** 火炎放射の前方最大リーチ (px) */
+  flameBreathRange: 210,
+  /** 火炎放射の上下厚み (px) */
+  flameBreathHeight: 54,
+  /** 火炎放射後の再発動クールダウン (秒) */
+  flameBreathCooldown: 0.45,
 } as const;
 
 /** 敵キャラクター共通およびタイプ別の物理・戦闘調整パラメータ */
@@ -270,6 +288,15 @@ export const GIMMICK_CONFIG = {
     collectDuration: 0.34,
   },
 
+  /** 技習得アイテム：唐辛子（特殊攻撃1「火炎放射」を永続習得） */
+  chili: {
+    width: 28,
+    height: 30,
+    bobAmplitude: 4.5,
+    bobAngularSpeed: 3.8,
+    collectDuration: 0.3,
+  },
+
   /** 被弾時にぴょーんと飛ばされるドロップ剣 */
   droppedSword: {
     width: 28,
@@ -309,6 +336,8 @@ export const SCORE_CONFIG = {
   swordCollect: 100,
   /** ドクターイエロー（1UP）取得時のスコア */
   doctorYellowCollect: 300,
+  /** 唐辛子（火炎放射習得）取得時のスコア */
+  chiliCollect: 200,
   /** 宝箱開封ボーナス */
   chestOpenBonus: 100,
   /** チェックポイント初回通過ボーナス */
