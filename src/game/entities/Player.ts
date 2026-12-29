@@ -9,7 +9,7 @@ import {
 } from '../../engine/physics/AABB';
 import { createHitbox, type Hitbox, type Hurtbox } from '../../engine/physics/Combat';
 import { getPlayerTextures } from '../assets/playerAssets';
-import { PLAYER_CONFIG } from '../config/constants';
+import { GIMMICK_CONFIG, PLAYER_CONFIG } from '../config/constants';
 import {
   PlayerFallState,
   PlayerHurtState,
@@ -30,6 +30,16 @@ import {
  * - 'special1' / 'special2': 条件解放で利用可能になる将来の特殊攻撃2ボタン用スロット
  */
 export type AttackSlotId = 'normal' | 'special1' | 'special2';
+
+/**
+ * プレイヤーが進入できないステージ左右端の外周境界。
+ * 上方向（y < 0）は開放しているため、みかんの連続ジャンプで画面上端や内部の高い壁（row 0 まで積まれた壁）を
+ * 上から飛び越えて先のエリアへ進むことができ、ステージ定義の真の左端（minX）・右端（maxX）より外へはどの高度でも出られない。
+ */
+export interface PlayerWorldBounds {
+  minX: number;
+  maxX: number;
+}
 
 /**
  * プレイヤーエンティティ。
@@ -75,9 +85,12 @@ export class Player {
   private jumpCutApplied = false;
   private prevBottom = 0;
 
-  /** 被弾ノックバック＆無敵時間タイマー */
+  /** 被弾ノックバック＆無敵時間・みかんパワーアップタイマー */
   private hurtStunTimer = 0;
   private invincibleTimer = 0;
+  private mikanPowerTimer = 0;
+  private airJumpCount = 0;
+  private worldBounds: PlayerWorldBounds | null = null;
 
   /** 攻撃アクション管理（通常攻撃＋将来の特殊攻撃スロット拡張用） */
   private readonly unlockedSpecialSlots = new Set<Exclude<AttackSlotId, 'normal'>>();
@@ -117,9 +130,24 @@ export class Player {
     return this.fsm.currentStateId ?? 'idle';
   }
 
-  /** 被弾後の無敵時間中か */
+  /** 被弾後の無敵時間、またはみかんパワーアップ無敵中か */
   public get isInvincible(): boolean {
-    return this.invincibleTimer > 0;
+    return this.invincibleTimer > 0 || this.mikanPowerTimer > 0;
+  }
+
+  /** みかん取得による「無敵＋空中無限ジャンプ」パワーアップ中か */
+  public get hasMikanPower(): boolean {
+    return this.mikanPowerTimer > 0;
+  }
+
+  /** みかんパワーアップの残り秒数 */
+  public get mikanPowerRemaining(): number {
+    return this.mikanPowerTimer;
+  }
+
+  /** 着地までの連続空中ジャンプ回数（演出・テスト確認用） */
+  public get currentAirJumpCount(): number {
+    return this.airJumpCount;
   }
 
   /** HPが最大値（満タン）か */
@@ -155,6 +183,11 @@ export class Player {
     this.syncContainerPosition();
   }
 
+  /** ステージのスクロール境界（上端・左右端）を設定する */
+  public setWorldBounds(bounds: PlayerWorldBounds | null): void {
+    this.worldBounds = bounds;
+  }
+
   /**
    * 指定座標（AABB左上）へ配置し、速度・タイマー・状態・戦闘状態をリセットする。
    * resetHp = true（既定）の場合は HP も最大値へ回復する。
@@ -181,6 +214,8 @@ export class Player {
     this.prevBottom = y + this.height;
     this.hurtStunTimer = 0;
     this.invincibleTimer = 0;
+    this.mikanPowerTimer = 0;
+    this.airJumpCount = 0;
     this.attackCooldownTimer = 0;
     this.cancelAttack();
 
@@ -283,8 +318,9 @@ export class Player {
         state: this.state,
         attackProgress: this.getAttackVisualProgress(),
         attackFacing: this.attackFacing,
-        invincible: this.isInvincible,
+        invincible: this.invincibleTimer > 0 && !this.hasMikanPower,
         invincibleTimer: this.invincibleTimer,
+        powerUpRemaining: this.mikanPowerTimer,
       },
       0,
     );
@@ -329,9 +365,12 @@ export class Player {
     this.moveAxis = input.getAxis('left', 'right');
     this.isJumpHeld = input.isDown('jump');
 
-    // 1. 無敵・被弾硬直・攻撃クールダウンのタイマー更新
+    // 1. 無敵・みかんパワー・被弾硬直・攻撃クールダウンのタイマー更新
     if (this.invincibleTimer > 0) {
       this.invincibleTimer = Math.max(0, this.invincibleTimer - dt);
+    }
+    if (this.mikanPowerTimer > 0) {
+      this.mikanPowerTimer = Math.max(0, this.mikanPowerTimer - dt);
     }
     if (this.hurtStunTimer > 0) {
       this.hurtStunTimer = Math.max(0, this.hurtStunTimer - dt);
@@ -340,9 +379,10 @@ export class Player {
       this.attackCooldownTimer = Math.max(0, this.attackCooldownTimer - dt);
     }
 
-    // 2. 接地中はコヨーテタイムを満タンに維持（被弾硬直中を除く）
+    // 2. 接地中はコヨーテタイムを満タンに維持し空中ジャンプ回数をリセット（被弾硬直中を除く）
     if (this.grounded && !this.isHurtStunned) {
       this.coyoteTimer = PLAYER_CONFIG.coyoteTime;
+      this.airJumpCount = 0;
     }
 
     // 3. 被弾硬直中でなければジャンプ・攻撃入力を受け付ける
@@ -391,6 +431,9 @@ export class Player {
     this.grounded = result.grounded;
     this.groundedOnOneWay = result.groundedOnOneWay;
 
+    // 6b. スクロール外周境界（上端・左右端）でのクランプ
+    this.clampToWorldBounds();
+
     // 7. 攻撃タイマー進行とプレイヤー座標に追従する Hitbox 位置更新
     this.updateActiveAttack(dt);
 
@@ -407,8 +450,9 @@ export class Player {
         state: this.state,
         attackProgress: this.getAttackVisualProgress(),
         attackFacing: this.attackFacing,
-        invincible: this.isInvincible,
+        invincible: this.invincibleTimer > 0 && !this.hasMikanPower,
         invincibleTimer: this.invincibleTimer,
+        powerUpRemaining: this.mikanPowerTimer,
       },
       dt,
     );
@@ -476,6 +520,17 @@ export class Player {
   }
 
   /**
+   * みかんアイテム取得時の「一定時間無敵＋空中で何回でもジャンプ可能」状態を付与する。
+   */
+  public activateMikanPower(
+    durationSec: number = GIMMICK_CONFIG.mikan.powerDuration,
+  ): void {
+    if (durationSec <= 0 || this.hp <= 0) return;
+    this.mikanPowerTimer = Math.max(this.mikanPowerTimer, durationSec);
+    this.hurtStunTimer = 0;
+  }
+
+  /**
    * 回復アイテム（ケーキ等）を取得した際にHPを回復する。
    * 実際に回復したHP量を返す。
    */
@@ -499,8 +554,24 @@ export class Player {
     const carried = moveAndSlideAABB(this.bounds, dx, dy, 1, staticSolids);
     this.x = carried.x;
     this.y = carried.y;
+    this.clampToWorldBounds();
     this.prevBottom = this.y + this.height;
     this.syncContainerPosition();
+  }
+
+  /** ステージ定義の左端・右端より外（進入禁止エリア）へ出ないように水平座標と速度を制限する */
+  private clampToWorldBounds(): void {
+    if (!this.worldBounds) return;
+
+    const { minX, maxX } = this.worldBounds;
+
+    if (this.x < minX) {
+      this.x = minX;
+      if (this.vx < 0) this.vx = 0;
+    } else if (this.x + this.width > maxX) {
+      this.x = Math.max(minX, maxX - this.width);
+      if (this.vx > 0) this.vx = 0;
+    }
   }
 
   /** 左右入力に基づく水平方向の加減速を適用する */
@@ -516,11 +587,18 @@ export class Player {
     }
   }
 
-  /** ジャンプバッファと接地（またはコヨーテタイム）が有効ならジャンプを発動する */
+  /** ジャンプバッファと接地（またはコヨーテタイム、みかんパワー中の空中無限ジャンプ）が有効ならジャンプを発動する */
   public tryConsumeJump(dt: number): boolean {
-    const canJump = this.grounded || this.coyoteTimer > 0;
-    if (this.jumpBufferTimer <= 0 || !canJump) {
+    const canGroundOrCoyote = this.grounded || this.coyoteTimer > 0;
+    const canMikanAirJump = this.hasMikanPower;
+    if (this.jumpBufferTimer <= 0 || (!canGroundOrCoyote && !canMikanAirJump)) {
       return false;
+    }
+
+    if (!canGroundOrCoyote && canMikanAirJump) {
+      this.airJumpCount++;
+    } else {
+      this.airJumpCount = 0;
     }
 
     this.fsm.changeState('jump', true);

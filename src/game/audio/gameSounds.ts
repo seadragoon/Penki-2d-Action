@@ -17,6 +17,7 @@ export type GameSeId =
   | 'enemy-defeat'
   | 'player-hurt'
   | 'heal'
+  | 'powerup'
   | 'checkpoint'
   | 'stage-clear'
   | 'ui-select'
@@ -125,6 +126,19 @@ export function registerDefaultGameSounds(soundManager: SoundManager): void {
       { startSec: 0.08, durationSec: 0.14, freqStart: 659.25, wave: 'sine', gain: 0.46 },
       { startSec: 0.16, durationSec: 0.16, freqStart: 783.99, wave: 'sine', gain: 0.48 },
       { startSec: 0.24, durationSec: 0.18, freqStart: 1046.5, wave: 'triangle', gain: 0.52 },
+    ]),
+  );
+
+  // 7b. みかんパワーアップ取得（タララララン♪ 元気な上昇ファンファーレ）
+  soundManager.registerBuffer(
+    'powerup',
+    'se',
+    synthesizeWav(0.5, [
+      { startSec: 0.0, durationSec: 0.1, freqStart: 587.33, wave: 'triangle', gain: 0.48 },
+      { startSec: 0.07, durationSec: 0.1, freqStart: 739.99, wave: 'triangle', gain: 0.5 },
+      { startSec: 0.14, durationSec: 0.1, freqStart: 880.0, wave: 'triangle', gain: 0.52 },
+      { startSec: 0.21, durationSec: 0.12, freqStart: 1174.66, wave: 'sine', gain: 0.55 },
+      { startSec: 0.3, durationSec: 0.2, freqStart: 1479.98, wave: 'sine', gain: 0.5 },
     ]),
   );
 

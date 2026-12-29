@@ -209,6 +209,21 @@ export const GIMMICK_CONFIG = {
     /** 取得時のポップ消滅演出時間 (秒) */
     collectDuration: 0.28,
   },
+
+  /** パワーアップアイテム：みかん（一定時間無敵＋空中無限ジャンプ） */
+  mikan: {
+    width: 30,
+    height: 26,
+    /** 無敵＆空中無限ジャンプの持続時間 (秒) */
+    powerDuration: 8.0,
+    /** 効果終了間際の点滅予告を開始する残り秒数 */
+    warningThreshold: 1.8,
+    /** ふわふわ上下浮遊の振幅 (px) と角速度 (rad/s) */
+    bobAmplitude: 4.5,
+    bobAngularSpeed: 3.5,
+    /** 取得時のポップ消滅演出時間 (秒) */
+    collectDuration: 0.28,
+  },
 } as const;
 
 /** スコア加算テーブル */
@@ -220,6 +235,8 @@ export const SCORE_CONFIG = {
   },
   /** ケーキ取得時のスコア */
   cakeCollect: 50,
+  /** みかん取得時のスコア */
+  mikanCollect: 100,
   /** チェックポイント初回通過ボーナス */
   checkpointBonus: 200,
   /** ステージクリア基本ボーナス */

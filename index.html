@@ -68,7 +68,7 @@
       /* 左側：丸型ジョイスティック */
       .joystick-zone {
         position: absolute;
-        left: max(20px, calc(env(safe-area-inset-left, 0px) + 14px));
+        left: max(56px, calc(env(safe-area-inset-left, 0px) + 44px));
         bottom: max(18px, calc(env(safe-area-inset-bottom, 0px) + 12px));
         width: 148px;
         height: 148px;
@@ -212,7 +212,7 @@
       @media (max-height: 400px) {
         .joystick-zone {
           transform: scale(0.88);
-          transform-origin: bottom left;
+          transform-origin: bottom center;
         }
         .action-buttons-zone {
           transform: scale(0.88);

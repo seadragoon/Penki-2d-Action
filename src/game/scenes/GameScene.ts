@@ -19,7 +19,7 @@ import type { Enemy } from '../entities/Enemy';
 import { createEnemy } from '../entities/EnemyTypes';
 import { Checkpoint, MovingPlatform, SpikeHazard } from '../entities/Gimmicks';
 import { Player } from '../entities/Player';
-import { CakeItem } from '../entities/StageItem';
+import { createStageItem, type BaseStageItem } from '../entities/StageItem';
 import { isOneWayPlatform, type StageData } from '../level/StageTypes';
 import { STAGES } from '../level/stages';
 import { StageView } from '../level/StageView';
@@ -77,7 +77,7 @@ export class GameScene extends Scene {
   private spikeHazardRects: Rect[] = [];
   private movingPlatforms: MovingPlatform[] = [];
   private checkpoints: Checkpoint[] = [];
-  private items: CakeItem[] = [];
+  private items: BaseStageItem[] = [];
   private enemies: Enemy[] = [];
   private readonly enemyById = new Map<string, Enemy>();
 
@@ -296,6 +296,7 @@ export class GameScene extends Scene {
     const wasGrounded = this.player.grounded;
     const prevVy = this.player.vy;
     const wasAttacking = this.player.isAttacking;
+    const prevAirJumpCount = this.player.currentAirJumpCount;
 
     this.player.fixedUpdate(
       dt,
@@ -304,7 +305,13 @@ export class GameScene extends Scene {
       this.activeOneWayPlatforms,
     );
 
-    this.handlePlayerMovementFeedback(dt, wasGrounded, prevVy, wasAttacking);
+    this.handlePlayerMovementFeedback(
+      dt,
+      wasGrounded,
+      prevVy,
+      wasAttacking,
+      prevAirJumpCount,
+    );
 
     // 3. 敵キャラクター群の移動・AI更新
     this.updateEnemies(dt);
@@ -412,17 +419,24 @@ export class GameScene extends Scene {
     this.hitstopTimer = Math.max(this.hitstopTimer, durationSec);
   }
 
-  /** プレイヤーの離陸・着地・疾走・攻撃開始に応じた砂埃エフェクトとSEを発火する */
+  /** プレイヤーの離陸・空中再ジャンプ・着地・疾走・攻撃開始に応じた砂埃エフェクトとSEを発火する */
   private handlePlayerMovementFeedback(
     dt: number,
     wasGrounded: boolean,
     prevVy: number,
     wasAttacking: boolean,
+    prevAirJumpCount: number,
   ): void {
     const footX = this.player.centerX;
     const footY = this.player.y + this.player.height;
 
-    if (wasGrounded && !this.player.grounded && this.player.state === 'jump') {
+    if (this.player.currentAirJumpCount > prevAirJumpCount) {
+      // みかんパワー中の空中再ジャンプ：シトラスリング＆お星さま＋少し高めのジャンプSE
+      emitFootDust(this.particles, footX, footY, 'air-jump');
+      const pitchBoost = Math.min(1.35, 1.06 + this.player.currentAirJumpCount * 0.04);
+      this.game.sound?.playSe('jump', { speed: pitchBoost });
+      this.runDustTimer = 0;
+    } else if (wasGrounded && !this.player.grounded && this.player.state === 'jump') {
       emitFootDust(this.particles, footX, footY, 'takeoff');
       this.game.sound?.playSe('jump');
       this.runDustTimer = 0;
@@ -522,14 +536,25 @@ export class GameScene extends Scene {
     for (const item of this.items) {
       item.fixedUpdate(dt);
       if (item.tryCollectBy(this.player)) {
-        this.addScore(SCORE_CONFIG.cakeCollect);
-        emitCelebrationSparkles(
-          this.particles,
-          this.player.centerX,
-          this.player.centerY,
-          'heal',
-        );
-        this.game.sound?.playSe('heal');
+        if (item.kind === 'mikan') {
+          this.addScore(SCORE_CONFIG.mikanCollect);
+          emitCelebrationSparkles(
+            this.particles,
+            this.player.centerX,
+            this.player.centerY,
+            'mikan',
+          );
+          this.game.sound?.playSe('powerup');
+        } else {
+          this.addScore(SCORE_CONFIG.cakeCollect);
+          emitCelebrationSparkles(
+            this.particles,
+            this.player.centerX,
+            this.player.centerY,
+            'heal',
+          );
+          this.game.sound?.playSe('heal');
+        }
       }
     }
   }
@@ -766,6 +791,10 @@ export class GameScene extends Scene {
     );
 
     this.camera.setWorldBounds(this.currentStage.width, this.currentStage.height);
+    this.player.setWorldBounds({
+      minX: 0,
+      maxX: this.currentStage.width,
+    });
     this.respawnPlayer();
   }
 
@@ -827,9 +856,13 @@ export class GameScene extends Scene {
 
     const itemSpawns = this.currentStage.items ?? [];
     for (let i = 0; i < itemSpawns.length; i++) {
-      const cake = new CakeItem(`${this.currentStage.id}-cake-${i + 1}`, itemSpawns[i]!);
-      this.items.push(cake);
-      this.itemLayer.addChild(cake.container);
+      const spawnData = itemSpawns[i]!;
+      const item = createStageItem(
+        `${this.currentStage.id}-item-${i + 1}`,
+        spawnData,
+      );
+      this.items.push(item);
+      this.itemLayer.addChild(item.container);
     }
   }
 
@@ -1060,6 +1093,7 @@ export class GameScene extends Scene {
         checkpoints: checkpointMarkers,
         hasReachedCheckpoint: this.hasReachedCheckpoint,
         isTouchDevice: this.game.touch.isTouchDevice,
+        mikanPowerRemaining: this.player.mikanPowerRemaining,
         debugStateLabel,
       },
       dt,

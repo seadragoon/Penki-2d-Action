@@ -1,4 +1,5 @@
 import { Container, Graphics, Text, TextStyle } from 'pixi.js';
+import { GIMMICK_CONFIG } from '../config/constants';
 import { PopButton } from './PopButton';
 
 /** 毎フレームまたは状態変化時に HUD へ渡す表示データ */
@@ -16,6 +17,8 @@ export interface GameHudState {
   checkpoints: readonly { ratio: number; activated: boolean }[];
   hasReachedCheckpoint: boolean;
   isTouchDevice: boolean;
+  /** みかんパワーアップ（無敵＆空中無限ジャンプ）の残り秒数 */
+  mikanPowerRemaining?: number;
   /** F2デバッグON時などに表示するプレイヤー状態タグ */
   debugStateLabel?: string | null;
 }
@@ -78,6 +81,11 @@ export class GameHud {
 
   private readonly hintContainer = new Container();
   private readonly hintText: Text;
+
+  /** みかんパワーアップ中の残り時間ゲージバー（右上スコアカード直下） */
+  private readonly mikanBuffContainer = new Container();
+  private readonly mikanBuffGauge = new Graphics();
+  private readonly mikanBuffTimeText: Text;
 
   private animTime = 0;
 
@@ -248,6 +256,46 @@ export class GameHud {
     });
     this.pauseBtn.view.position.set(1136, 42);
 
+    // みかんパワーアップ発動時のみ表示されるカウントダウンピル
+    this.mikanBuffContainer.position.set(744, 76);
+    this.mikanBuffContainer.visible = false;
+
+    const mikanBg = new Graphics();
+    mikanBg
+      .roundRect(0, 0, 322, 32, 12)
+      .fill({ color: 0x431407, alpha: 0.84 })
+      .stroke({ color: 0xfb923c, width: 2 });
+
+    const mikanLabel = new Text({
+      text: '🍊 みかん無敵＆無限ジャンプ',
+      style: new TextStyle({
+        fontFamily: 'sans-serif',
+        fontSize: 12.5,
+        fontWeight: 'bold',
+        fill: 0xffedd5,
+      }),
+    });
+    mikanLabel.position.set(12, 5);
+
+    this.mikanBuffTimeText = new Text({
+      text: '8.0s',
+      style: new TextStyle({
+        fontFamily: 'monospace',
+        fontSize: 13,
+        fontWeight: 'bold',
+        fill: 0xfef08a,
+      }),
+    });
+    this.mikanBuffTimeText.anchor.set(1, 0);
+    this.mikanBuffTimeText.position.set(310, 5);
+
+    this.mikanBuffContainer.addChild(
+      mikanBg,
+      this.mikanBuffGauge,
+      mikanLabel,
+      this.mikanBuffTimeText,
+    );
+
     this.view.addChild(
       leftCard,
       this.livesBadgeContainer,
@@ -263,6 +311,7 @@ export class GameHud {
       this.missValueText,
       this.timeValueText,
       this.pauseBtn.view,
+      this.mikanBuffContainer,
     );
   }
 
@@ -362,6 +411,36 @@ export class GameHud {
 
     // 6. ステージ進行度ミニバー描画
     this.renderProgressBar(state.progressRatio, state.checkpoints);
+
+    // 7. みかんパワーアップ残り時間ゲージの更新
+    this.updateMikanBuffBar(state.mikanPowerRemaining ?? 0);
+  }
+
+  private updateMikanBuffBar(remainingSec: number): void {
+    if (remainingSec <= 0) {
+      this.mikanBuffContainer.visible = false;
+      return;
+    }
+
+    this.mikanBuffContainer.visible = true;
+    this.mikanBuffTimeText.text = `${remainingSec.toFixed(1)}s`;
+
+    const maxDur = Math.max(0.1, GIMMICK_CONFIG.mikan.powerDuration);
+    const ratio = Math.max(0, Math.min(1, remainingSec / maxDur));
+    const isWarning = remainingSec <= GIMMICK_CONFIG.mikan.warningThreshold;
+
+    this.mikanBuffContainer.alpha =
+      isWarning && Math.floor(remainingSec * 10) % 2 === 0 ? 0.58 : 1;
+
+    this.mikanBuffGauge.clear();
+    this.mikanBuffGauge
+      .roundRect(12, 23, 298, 5, 2.5)
+      .fill({ color: 0x1e293b, alpha: 0.9 });
+    if (ratio > 0.01) {
+      this.mikanBuffGauge
+        .roundRect(12, 23, Math.max(6, 298 * ratio), 5, 2.5)
+        .fill(isWarning ? 0xfef08a : 0xf97316);
+    }
   }
 
   private rebuildHeartSlots(maxHp: number): void {

@@ -48,6 +48,7 @@ const THEME_DEFAULT_SKY_COLOR: Record<StageThemeId, number> = {
  * - `V` : 縦移動リフト (`movingPlatform` 上下往復)
  * - `M` : チェックポイント旗 (`checkpoint`)
  * - `K` : 回復アイテム・ケーキ (`cake`)
+ * - `O` : パワーアップアイテム・みかん (`mikan`)
  *
  * デフォルト数値タイルID（Tiled Map Editor 等の数値レイヤー互換）:
  * - `0` : 空白
@@ -120,6 +121,7 @@ const DEFAULT_CHAR_LEGEND: Record<string, TileCellSemantics> = {
   V: { type: 'movingPlatform', axis: 'vertical' },
   M: { type: 'checkpoint' },
   K: { type: 'item', kind: 'cake' },
+  O: { type: 'item', kind: 'mikan' },
 };
 
 const DEFAULT_NUMBER_LEGEND: Record<number, TileCellSemantics> = {
@@ -203,12 +205,12 @@ export function parseTilemapStage(raw: TilemapStageJson): StageData {
           height: cpH,
         });
       } else if (cell.type === 'item') {
-        const itemW = GIMMICK_CONFIG.cake.width;
-        const itemH = GIMMICK_CONFIG.cake.height;
+        const itemCfg =
+          cell.kind === 'mikan' ? GIMMICK_CONFIG.mikan : GIMMICK_CONFIG.cake;
         items.push({
           kind: cell.kind,
-          x: Math.round(c * tileSize + (tileSize - itemW) * 0.5),
-          y: Math.round(r * tileSize + (tileSize - itemH) * 0.5),
+          x: Math.round(c * tileSize + (tileSize - itemCfg.width) * 0.5),
+          y: Math.round(r * tileSize + (tileSize - itemCfg.height) * 0.5),
         });
       } else if (cell.type === 'marker') {
         markers.push({

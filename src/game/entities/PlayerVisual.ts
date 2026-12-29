@@ -1,6 +1,6 @@
 import { Container, Graphics, Sprite } from 'pixi.js';
 import type { PlayerTextures } from '../assets/playerAssets';
-import { PLAYER_CONFIG } from '../config/constants';
+import { GIMMICK_CONFIG, PLAYER_CONFIG } from '../config/constants';
 import type { PlayerStateId } from './PlayerStates';
 
 /** キャラクター描画更新に渡す状態情報 */
@@ -23,6 +23,8 @@ export interface CharacterVisualState {
   invincible?: boolean;
   /** 無敵時間の残り秒数 */
   invincibleTimer?: number;
+  /** みかんパワーアップ（無敵＆空中無限ジャンプ）の残り秒数 */
+  powerUpRemaining?: number;
 }
 
 /**
@@ -45,6 +47,7 @@ export class PenguinSpriteVisual implements ICharacterVisual {
   public readonly view = new Container();
 
   private readonly shadow = new Graphics();
+  private readonly powerAura = new Graphics();
   private readonly bodyMotion = new Container();
   private readonly slashEffect = new Graphics();
   private readonly sprite: Sprite;
@@ -56,6 +59,7 @@ export class PenguinSpriteVisual implements ICharacterVisual {
   private walkPhase = 0;
   private idleTimer = 0;
   private airFlapTimer = 0;
+  private auraPhase = 0;
 
   /** スクワッシュ＆ストレッチ変形量（1.0 が基準） */
   private deformX = 1;
@@ -80,7 +84,7 @@ export class PenguinSpriteVisual implements ICharacterVisual {
     this.sprite.scale.set(this.targetHeight / texHeight);
 
     this.bodyMotion.addChild(this.sprite);
-    this.view.addChild(this.shadow, this.bodyMotion, this.slashEffect);
+    this.view.addChild(this.shadow, this.bodyMotion, this.powerAura, this.slashEffect);
   }
 
   public update(state: CharacterVisualState, dt: number): void {
@@ -91,8 +95,11 @@ export class PenguinSpriteVisual implements ICharacterVisual {
     if (isAttacking && !this.wasAttacking) {
       this.deformX = 1.08;
       this.deformY = 0.94;
-    } else if (this.wasGrounded && !state.grounded && state.vy < -100) {
-      // ジャンプ離陸：縦にシュッと伸びる
+    } else if (
+      (this.wasGrounded && !state.grounded && state.vy < -100) ||
+      (!this.wasGrounded && !state.grounded && this.prevVy - state.vy > 240 && state.vy < -300)
+    ) {
+      // ジャンプ離陸または空中再ジャンプ：縦にシュッと伸びる
       this.deformX = 0.86;
       this.deformY = 1.15;
       this.airFlapTimer = 0;
@@ -202,7 +209,10 @@ export class PenguinSpriteVisual implements ICharacterVisual {
       this.bodyMotion.alpha = 1;
     }
 
-    // 4. 羽スイング攻撃のパステル三日月＆お星さまエフェクト描画
+    // 4. みかんパワーアップ時のきらきらシトラスオーラ描画
+    this.updatePowerUpAura(state.powerUpRemaining ?? 0, dt);
+
+    // 5. 羽スイング攻撃のパステル三日月＆お星さまエフェクト描画
     this.updateWingSlashEffect(isAttacking ? state.attackProgress! : null, effectiveFacing);
 
     // 5. 影の表示
@@ -218,6 +228,51 @@ export class PenguinSpriteVisual implements ICharacterVisual {
     this.wasGrounded = state.grounded;
     this.prevVy = state.vy;
     this.wasAttacking = isAttacking;
+  }
+
+  /** みかんパワーアップ中の無敵オーラ＆周回するお星さまを描画（終了間際は点滅予告） */
+  private updatePowerUpAura(remainingSec: number, dt: number): void {
+    this.powerAura.clear();
+    if (remainingSec <= 0) {
+      this.powerAura.visible = false;
+      return;
+    }
+
+    this.auraPhase += dt * 7;
+
+    // 終了間際（warningThreshold 以下）は高速点滅で終了を予告する
+    if (
+      remainingSec <= GIMMICK_CONFIG.mikan.warningThreshold &&
+      Math.floor(remainingSec * 12) % 2 === 0
+    ) {
+      this.powerAura.visible = false;
+      return;
+    }
+
+    this.powerAura.visible = true;
+    const cy = -this.targetHeight * 0.46;
+    const pulse = 1 + Math.sin(this.auraPhase * 1.4) * 0.08;
+
+    this.powerAura
+      .circle(0, cy, 32 * pulse)
+      .stroke({ color: 0xfb923c, width: 3, alpha: 0.48 })
+      .circle(0, cy, 27 * pulse)
+      .stroke({ color: 0xfef08a, width: 2.2, alpha: 0.85 });
+
+    // 周囲をくるくる回る3つのお星さま
+    for (let i = 0; i < 3; i++) {
+      const ang = this.auraPhase + (i * Math.PI * 2) / 3;
+      const sx = Math.cos(ang) * 31;
+      const sy = cy + Math.sin(ang) * 24;
+      this.drawDiamondStar(
+        this.powerAura,
+        sx,
+        sy,
+        i === 0 ? 6.5 : 5,
+        i % 2 === 0 ? 0xfef08a : 0xf97316,
+        0.92,
+      );
+    }
   }
 
   /** 前方にポップな三日月スラッシュ軌跡ときらきら星を描画する */

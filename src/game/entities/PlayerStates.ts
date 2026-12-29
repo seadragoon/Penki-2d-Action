@@ -68,6 +68,11 @@ export class PlayerJumpState implements IState<Player, PlayerStateId> {
   }
 
   public onUpdate(player: Player, dt: number): void {
+    // みかんパワーアップ中は上昇中（Jump状態）からでも連続で空中ジャンプ可能
+    if (player.tryConsumeJump(dt)) {
+      return;
+    }
+
     player.applyHorizontalMovement(dt);
     player.checkVariableJumpCut();
 

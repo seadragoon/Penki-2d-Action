@@ -4,13 +4,43 @@ import type { ParticleSystem } from '../../engine/vfx/ParticleSystem';
  * 本作（パステル＆ぬいぐるみ世界観）向けのパーティクル演出プリセット関数群。
  */
 
-/** ジャンプ離陸・着地時のふわふわ砂埃（綿パフ）を発生させる */
+/** ジャンプ離陸・着地・みかん空中ジャンプ時のふわふわ砂埃（綿パフ）を発生させる */
 export function emitFootDust(
   particles: ParticleSystem,
   footX: number,
   footY: number,
-  intensity: 'takeoff' | 'land' | 'step',
+  intensity: 'takeoff' | 'land' | 'step' | 'air-jump',
 ): void {
+  if (intensity === 'air-jump') {
+    particles.spawn({
+      x: footX,
+      y: footY - 4,
+      sizeStart: 7,
+      sizeEnd: 28,
+      alphaStart: 0.85,
+      color: 0xfb923c,
+      lifetime: 0.22,
+      shape: 'ring',
+      ringWidth: 2.5,
+    });
+    for (let i = 0; i < 6; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      particles.spawn({
+        x: footX + side * (4 + i * 2),
+        y: footY - 3,
+        vx: side * (45 + i * 16),
+        vy: -10 + Math.random() * 24,
+        drag: 5,
+        sizeStart: 6.5,
+        sizeEnd: 1.5,
+        color: i % 2 === 0 ? 0xfef08a : 0xf97316,
+        lifetime: 0.26,
+        shape: 'star',
+        rotationSpeed: side * 7,
+      });
+    }
+    return;
+  }
   if (intensity === 'step') {
     particles.spawn({
       x: footX + (Math.random() - 0.5) * 8,
@@ -168,20 +198,22 @@ export function emitPlayerHurtEffect(
   }
 }
 
-/** ケーキ回復・チェックポイント点灯・ゴール到達時の祝福きらきらエフェクト */
+/** ケーキ回復・みかんパワーアップ・チェックポイント点灯・ゴール到達時の祝福きらきらエフェクト */
 export function emitCelebrationSparkles(
   particles: ParticleSystem,
   x: number,
   y: number,
-  preset: 'heal' | 'checkpoint' | 'goal',
+  preset: 'heal' | 'mikan' | 'checkpoint' | 'goal',
 ): void {
-  const count = preset === 'goal' ? 16 : 10;
+  const count = preset === 'goal' ? 16 : preset === 'mikan' ? 14 : 10;
   const palette =
     preset === 'heal'
       ? [0xf472b6, 0xfef08a, 0xffffff]
-      : preset === 'checkpoint'
-        ? [0x34d399, 0xfef08a, 0xa7f3d0]
-        : [0xfacc15, 0xf472b6, 0x38bdf8, 0x4ade80];
+      : preset === 'mikan'
+        ? [0xf97316, 0xfb923c, 0xfef08a, 0xffffff]
+        : preset === 'checkpoint'
+          ? [0x34d399, 0xfef08a, 0xa7f3d0]
+          : [0xfacc15, 0xf472b6, 0x38bdf8, 0x4ade80];
 
   for (let i = 0; i < count; i++) {
     const angle = -Math.PI * 0.15 - Math.random() * Math.PI * 0.7;
