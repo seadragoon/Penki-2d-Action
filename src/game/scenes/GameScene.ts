@@ -57,7 +57,12 @@ import {
   saveManager as defaultSaveManager,
   type SaveManager,
 } from '../save/SaveManager';
-import { applyStageClearToSaveData, findStageNode, getWorldById } from '../world/worlds';
+import {
+  applyStageClearToSaveData,
+  DEBUG_WORLD_ID,
+  findStageNode,
+  getWorldById,
+} from '../world/worlds';
 import { ResultScene } from './ResultScene';
 import { TitleScene } from './TitleScene';
 import { WorldMapScene } from './WorldMapScene';
@@ -76,6 +81,8 @@ export interface GameSceneOptions {
   isNewGameSession?: boolean;
   /** テスト用の SaveManager 差し替え */
   saveManager?: SaveManager;
+  /** ワールドマップ帰還時に引き継ぐデバッグワールド有効フラグ */
+  enableDebugWorld?: boolean;
 }
 
 type GamePhase =
@@ -144,6 +151,7 @@ export class GameScene extends Scene {
   private readonly stageNodeId: string | null;
   private isNewGameSession: boolean;
   private readonly saveMgr: SaveManager;
+  private readonly enableDebugWorld: boolean | undefined;
   private pendingUnlockNotice: string | null = null;
 
   /** 残機・スコア・タイム・リトライ計測値 */
@@ -192,11 +200,17 @@ export class GameScene extends Scene {
     this.stageNodeId = options?.stageNodeId ?? null;
     this.isNewGameSession = options?.isNewGameSession ?? false;
     this.saveMgr = options?.saveManager ?? defaultSaveManager;
+    this.enableDebugWorld = options?.enableDebugWorld;
   }
 
   /** ワールドマップ連携モードで起動されているか */
   private get isWorldMapMode(): boolean {
     return this.worldSaveData !== null && this.worldId !== null && this.stageNodeId !== null;
+  }
+
+  /** デバッグワールド（セーブ非対象）から起動されているか */
+  private get isDebugWorldMode(): boolean {
+    return this.worldId === DEBUG_WORLD_ID;
   }
 
   /** 現在ポーズ画面を開いて一時停止中か */
@@ -250,8 +264,8 @@ export class GameScene extends Scene {
 
     if (this.worldSaveData) {
       this.applySavedStateToScene(this.worldSaveData);
-      // ステージ開始時の保存（「はじめから」開始直後の初回プレイを除く）
-      if (!this.isNewGameSession) {
+      // ステージ開始時の保存（「はじめから」開始直後の初回プレイおよびデバッグワールドを除く）
+      if (!this.isNewGameSession && !this.isDebugWorldMode) {
         this.saveCurrentProgress();
       }
     }
@@ -1426,33 +1440,40 @@ export class GameScene extends Scene {
 
     // ワールドマップ連携モード：クリア時の進行度・ステータスを保存し、マップへ戻るモーダルを表示
     if (this.isWorldMapMode && this.worldSaveData && this.worldId && this.stageNodeId) {
-      const snapshot = this.buildSaveSnapshot(this.worldSaveData);
-      const { nextData, unlockedNextWorldId } = applyStageClearToSaveData(
-        snapshot,
-        this.worldId,
-        this.stageNodeId,
-      );
-      this.worldSaveData = nextData;
-      this.isNewGameSession = false;
-      this.saveMgr.save(nextData);
+      const { node } = findStageNode(this.worldId, this.stageNodeId);
+      let unlockedNextWorldId: string | null = null;
 
-      if (unlockedNextWorldId) {
-        const nextWorld = getWorldById(unlockedNextWorldId);
-        this.pendingUnlockNotice = `★ WORLD ${nextWorld.worldNumber}「${nextWorld.name}」が解放されたよ！ ★`;
-      } else {
-        this.pendingUnlockNotice = null;
+      if (!this.isDebugWorldMode) {
+        const snapshot = this.buildSaveSnapshot(this.worldSaveData);
+        const res = applyStageClearToSaveData(
+          snapshot,
+          this.worldId,
+          this.stageNodeId,
+        );
+        this.worldSaveData = res.nextData;
+        unlockedNextWorldId = res.unlockedNextWorldId;
+        this.isNewGameSession = false;
+        this.saveMgr.save(res.nextData);
+
+        if (unlockedNextWorldId) {
+          const nextWorld = getWorldById(unlockedNextWorldId);
+          this.pendingUnlockNotice = `★ WORLD ${nextWorld.worldNumber}「${nextWorld.name}」が解放されたよ！ ★`;
+        } else {
+          this.pendingUnlockNotice = null;
+        }
       }
 
-      const { node } = findStageNode(this.worldId, this.stageNodeId);
       this.phase = 'stage-clear';
       this.clearMenuIndex = 0;
       this.game.touch.setGameplayControlsVisible(false);
       this.game.input.clearAll();
 
       this.nextStageBtn.setLabel('マップへもどる ▶');
-      this.clearModalTitle.text = unlockedNextWorldId
-        ? `★  STAGE ${node.label} CLEAR! 次マップ解放！  ★`
-        : `★  STAGE ${node.label} CLEAR!  ★`;
+      this.clearModalTitle.text = this.isDebugWorldMode
+        ? `🛠  DEBUG ${node.label} CLEAR!  🛠`
+        : unlockedNextWorldId
+          ? `★  STAGE ${node.label} CLEAR! 次マップ解放！  ★`
+          : `★  STAGE ${node.label} CLEAR!  ★`;
       this.clearModalStats.text =
         `${node.name}\n` +
         `SCORE ${formatScore(this.score)}    クリアタイム: ${formatHudTime(this.stageElapsedSec)}    ミス: ${this.stageRetries} 回`;
@@ -1568,6 +1589,8 @@ export class GameScene extends Scene {
         isNewGameSession: this.isNewGameSession,
         saveManager: this.saveMgr,
         unlockNotice: this.pendingUnlockNotice,
+        enableDebugWorld: this.enableDebugWorld,
+        initialWorldId: this.isDebugWorldMode ? DEBUG_WORLD_ID : undefined,
       }),
     );
   }

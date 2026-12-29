@@ -1,5 +1,5 @@
 /** ワールドマップの背景・島ビジュアルテーマ */
-export type WorldThemeId = 'fluffy-sky' | 'starry-sky';
+export type WorldThemeId = 'fluffy-sky' | 'starry-sky' | 'debug-grid';
 
 /** ワールドマップ上の1ステージノード定義 */
 export interface WorldStageNode {
@@ -35,6 +35,8 @@ export interface WorldMapData {
   theme: WorldThemeId;
   /** このワールドの最終ステージクリア時に解放される次のワールドID */
   nextWorldId?: string;
-  /** すごろく状に並ぶ5つのステージノード */
+  /** 開発ビルド限定のデバッグワールドか（全ノード初期解放＆セーブ非対象） */
+  isDebugWorld?: boolean;
+  /** すごろく状に並ぶステージノード群 */
   nodes: readonly WorldStageNode[];
 }

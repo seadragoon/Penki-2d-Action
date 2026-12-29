@@ -1,5 +1,42 @@
+import { BUILD_CONFIG } from '../config/buildConfig';
 import { cloneSaveData, INITIAL_WORLD_ID, type SaveData } from '../save/SaveData';
 import type { WorldMapData, WorldStageNode } from './WorldMapTypes';
+
+/** 開発ビルド限定デバッグワールドのID */
+export const DEBUG_WORLD_ID = 'world-debug';
+
+/**
+ * 開発ビルド限定のデバッグワールド（WORLD 0: デバッグランド）。
+ * 退避した既存検証ステージ（debug-stage1 / debug-stage2）をいつでもテストできる。
+ * セーブデータには保存せず、全ステージが最初から解放されている。
+ */
+export const DEBUG_WORLD: WorldMapData = {
+  id: DEBUG_WORLD_ID,
+  worldNumber: 0,
+  name: 'デバッグランド',
+  subtitle: '開発ビルド限定：退避済み検証ステージでアクション・ギミック確認',
+  theme: 'debug-grid',
+  isDebugWorld: true,
+  nodes: [
+    {
+      id: 'D-1',
+      label: 'D-1',
+      name: 'デバッグステージ1（パステル草原・全要素）',
+      x: 430,
+      y: 420,
+      stageIndex: 0,
+      pathControlPoint: { x: 615, y: 360 },
+    },
+    {
+      id: 'D-2',
+      label: 'D-2',
+      name: 'デバッグステージ2（ゆめいろトワイライト・全要素）',
+      x: 790,
+      y: 315,
+      stageIndex: 1,
+    },
+  ],
+};
 
 /**
  * 全ワールドマップ定義。
@@ -118,8 +155,9 @@ export const WORLDS: readonly WorldMapData[] = [
   },
 ];
 
-/** ワールドIDから定義を取得する（存在しない場合はワールド1へフォールバック） */
+/** ワールドIDから定義を取得する（デバッグワールド含む。存在しない場合はワールド1へフォールバック） */
 export function getWorldById(worldId: string): WorldMapData {
+  if (worldId === DEBUG_WORLD_ID) return DEBUG_WORLD;
   return WORLDS.find((w) => w.id === worldId) ?? WORLDS[0]!;
 }
 
@@ -139,6 +177,7 @@ export function isStageNodeCleared(
 
 /**
  * 指定ワールド内の特定ステージノードが挑戦可能（解放済み）かを判定する。
+ * - デバッグワールドは全ノードが常に解放済み
  * - 先頭ノード（X-1）はワールド解放済みであれば常に挑戦可能
  * - 2番目以降は直前のステージノードがクリア済みであれば解放される
  */
@@ -148,6 +187,7 @@ export function isStageNodeUnlocked(
   clearedStageIds: readonly string[],
 ): boolean {
   if (nodeIndex < 0 || nodeIndex >= world.nodes.length) return false;
+  if (world.isDebugWorld) return true;
   if (nodeIndex === 0) return true;
   const prevNode = world.nodes[nodeIndex - 1];
   return prevNode ? clearedStageIds.includes(prevNode.id) : false;
@@ -172,10 +212,26 @@ export function hasClearedWorld1(clearedStageIds: readonly string[]): boolean {
   return isWorldCleared(world1, clearedStageIds);
 }
 
-/** セーブデータ上で解放済みのワールド一覧を返す */
-export function getUnlockedWorlds(unlockedWorldIds: readonly string[]): WorldMapData[] {
+/**
+ * マップ選択UIを表示すべきかを判定する。
+ * - 本番ビルド: マップ1（1-5）クリア後に表示
+ * - 開発ビルド: デバッグワールド（WORLD 0）へいつでも切り替えられるよう常時表示
+ */
+export function canShowWorldSelect(
+  clearedStageIds: readonly string[],
+  includeDebugWorld = BUILD_CONFIG.enableDebugWorld,
+): boolean {
+  return includeDebugWorld || hasClearedWorld1(clearedStageIds);
+}
+
+/** セーブデータ上で解放済みのワールド一覧を返す（開発ビルド時はデバッグランドを含む） */
+export function getUnlockedWorlds(
+  unlockedWorldIds: readonly string[],
+  includeDebugWorld = BUILD_CONFIG.enableDebugWorld,
+): WorldMapData[] {
   const unlocked = WORLDS.filter((w) => unlockedWorldIds.includes(w.id));
-  return unlocked.length > 0 ? unlocked : [WORLDS[0]!];
+  const base = unlocked.length > 0 ? unlocked : [WORLDS[0]!];
+  return includeDebugWorld ? [...base, DEBUG_WORLD] : base;
 }
 
 /** 指定ワールド内のノードを検索する */

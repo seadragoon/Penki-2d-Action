@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import { resolveBuildConfig } from '../../config/buildConfig';
+import { DEBUG_STAGES } from '../../level/stages';
 import { createInitialSaveData } from '../../save/SaveData';
 import {
   applyStageClearToSaveData,
+  canShowWorldSelect,
+  DEBUG_WORLD,
+  DEBUG_WORLD_ID,
+  getUnlockedWorlds,
   getWorldById,
   hasClearedWorld1,
   isStageNodeUnlocked,
@@ -51,5 +57,30 @@ describe('ワールドマップ構成と進行解放ロジック', () => {
     expect(hasClearedWorld1(finalRes.nextData.clearedStageIds)).toBe(true);
     expect(finalRes.nextData.currentWorldId).toBe('world-2');
     expect(finalRes.nextData.currentStageNodeId).toBe('2-1');
+  });
+
+  it('開発ビルド設定時はデバッグワールド（WORLD 0）と退避ステージが有効になり、本番ビルド設定時は非表示になる', () => {
+    const devCfg = resolveBuildConfig('development');
+    const prodCfg = resolveBuildConfig('production');
+
+    expect(devCfg.isDevBuild).toBe(true);
+    expect(devCfg.enableDebugWorld).toBe(true);
+    expect(prodCfg.isDevBuild).toBe(false);
+    expect(prodCfg.enableDebugWorld).toBe(false);
+
+    const data = createInitialSaveData();
+
+    // 開発ビルド：マップ1未クリアでもマップ選択UIが出て、デバッグランドの全ノードが解放済み
+    expect(canShowWorldSelect(data.clearedStageIds, devCfg.enableDebugWorld)).toBe(true);
+    const devWorlds = getUnlockedWorlds(data.unlockedWorldIds, devCfg.enableDebugWorld);
+    expect(devWorlds.some((w) => w.id === DEBUG_WORLD_ID)).toBe(true);
+    expect(DEBUG_WORLD.nodes).toHaveLength(DEBUG_STAGES.length);
+    expect(isStageNodeUnlocked(DEBUG_WORLD, 0, [])).toBe(true);
+    expect(isStageNodeUnlocked(DEBUG_WORLD, 1, [])).toBe(true);
+
+    // 本番ビルド：マップ1未クリアではマップ選択UIは非表示で、デバッグランドも含まれない
+    expect(canShowWorldSelect(data.clearedStageIds, prodCfg.enableDebugWorld)).toBe(false);
+    const prodWorlds = getUnlockedWorlds(data.unlockedWorldIds, prodCfg.enableDebugWorld);
+    expect(prodWorlds.some((w) => w.id === DEBUG_WORLD_ID)).toBe(false);
   });
 });

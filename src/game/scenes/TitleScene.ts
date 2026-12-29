@@ -28,6 +28,7 @@ export type TitleMenuOption = 'continue' | 'new-game';
 export class TitleScene extends Scene {
   private readonly game: Game;
   private readonly saveMgr: SaveManager;
+  private readonly enableDebugWorld: boolean | undefined;
 
   private readonly clouds: DriftingCloud[] = [];
   private mascotVisual!: ICharacterVisual;
@@ -43,10 +44,16 @@ export class TitleScene extends Scene {
   private animTime = 0;
   private lastTouchMode = false;
 
-  constructor(game: Game, _initialStageIndex = 0, saveMgr?: SaveManager) {
+  constructor(
+    game: Game,
+    _initialStageIndex = 0,
+    saveMgr?: SaveManager,
+    enableDebugWorld?: boolean,
+  ) {
     super();
     this.game = game;
     this.saveMgr = saveMgr ?? defaultSaveManager;
+    this.enableDebugWorld = enableDebugWorld;
   }
 
   /** セーブデータが存在し「つづきから」が表示されているか */
@@ -161,6 +168,7 @@ export class TitleScene extends Scene {
         saveData: loaded,
         isNewGameSession: false,
         saveManager: this.saveMgr,
+        enableDebugWorld: this.enableDebugWorld,
       }),
     );
   }
@@ -172,6 +180,7 @@ export class TitleScene extends Scene {
         saveData: createInitialSaveData(),
         isNewGameSession: true,
         saveManager: this.saveMgr,
+        enableDebugWorld: this.enableDebugWorld,
       }),
     );
   }

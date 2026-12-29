@@ -135,11 +135,11 @@ describe('シーン遷移フロー（TitleScene → WorldMapScene → GameScene 
     inp.setVirtualAction(action, false);
   }
 
-  it('セーブデータ無し時は TitleScene に「はじめから」のみ表示され、WorldMapScene を経由して GameScene を開始する（初回開始時は未保存）', () => {
+  it('本番ビルド・セーブデータ無し時は TitleScene に「はじめから」のみ表示され、WorldMapScene を経由して GameScene を開始する（初回開始時は未保存）', () => {
     const { game, input: inp, scenes, getControlsVisible } = createMockGame();
     const saveMgr = new SaveManager({ storage: createMemoryStorage() });
 
-    const title = new TitleScene(game, 0, saveMgr);
+    const title = new TitleScene(game, 0, saveMgr, false);
     scenes.changeScene(title);
     expect(scenes.activeScene).toBeInstanceOf(TitleScene);
     expect(title.hasContinueOption).toBe(false);
@@ -196,7 +196,7 @@ describe('シーン遷移フロー（TitleScene → WorldMapScene → GameScene 
 
     const saveSpy = vi.spyOn(saveMgr, 'save');
 
-    const title = new TitleScene(game, 0, saveMgr);
+    const title = new TitleScene(game, 0, saveMgr, false);
     scenes.changeScene(title);
     expect(title.hasContinueOption).toBe(true);
     expect(title.selectedMenuOption).toBe('continue');
@@ -228,10 +228,39 @@ describe('シーン遷移フロー（TitleScene → WorldMapScene → GameScene 
         saveData: saveMgr.load()!,
         isNewGameSession: false,
         saveManager: saveMgr,
+        enableDebugWorld: false,
       }),
     );
     pressAction(inp, scenes, 'back');
     expect(scenes.activeScene).toBeInstanceOf(TitleScene);
+  });
+
+  it('開発ビルド時はマップ1未クリアでも WORLD 0 デバッグランドへ切り替えられ、プレイしてもセーブデータを汚さない', () => {
+    const { game, input: inp, scenes } = createMockGame();
+    const saveMgr = new SaveManager({ storage: createMemoryStorage() });
+
+    const title = new TitleScene(game, 0, saveMgr, true);
+    scenes.changeScene(title);
+    pressAction(inp, scenes, 'confirm');
+
+    expect(scenes.activeScene).toBeInstanceOf(WorldMapScene);
+    const mapScene = scenes.activeScene as WorldMapScene;
+    expect(mapScene.activeWorldId).toBe('world-1');
+    expect(mapScene.isWorldSelectVisible).toBe(true);
+
+    // デバッグランド（world-debug）へ切替
+    mapScene.cycleWorld(1);
+    expect(mapScene.activeWorldId).toBe('world-debug');
+    expect(mapScene.selectedStageNodeId).toBe('D-1');
+
+    // D-2 も最初から解放されている
+    mapScene.moveSelection(1);
+    expect(mapScene.selectedStageNodeId).toBe('D-2');
+
+    // デバッグステージを開始してもセーブデータには保存されない
+    pressAction(inp, scenes, 'confirm');
+    expect(scenes.activeScene).toBeInstanceOf(GameScene);
+    expect(saveMgr.hasSaveData()).toBe(false);
   });
 
   it('全ステージクリア後に ResultScene へ遷移し、もう一度遊ぶ／タイトルへ戻るが動作する', () => {

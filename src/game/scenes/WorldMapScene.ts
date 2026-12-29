@@ -2,6 +2,7 @@ import { Container, Graphics, Text, TextStyle } from 'pixi.js';
 import type { Game } from '../../engine/core/Game';
 import { Scene } from '../../engine/core/Scene';
 import { getPlayerTextures } from '../assets/playerAssets';
+import { BUILD_CONFIG } from '../config/buildConfig';
 import {
   PenguinSpriteVisual,
   PlaceholderPenguinVisual,
@@ -12,9 +13,9 @@ import { saveManager as defaultSaveManager, type SaveManager } from '../save/Sav
 import { PopButton } from '../ui/PopButton';
 import type { WorldMapData, WorldStageNode } from '../world/WorldMapTypes';
 import {
+  canShowWorldSelect,
   getStageNodeIndex,
   getUnlockedWorlds,
-  hasClearedWorld1,
   isStageNodeCleared,
   isStageNodeUnlocked,
 } from '../world/worlds';
@@ -30,6 +31,10 @@ export interface WorldMapSceneOptions {
   saveManager?: SaveManager;
   /** 新ワールド解放時などの一時バナー通知 */
   unlockNotice?: string | null;
+  /** デバッグワールドを有効化するか（省略時は BUILD_CONFIG.enableDebugWorld） */
+  enableDebugWorld?: boolean;
+  /** 初期表示するワールドIDの上書き（デバッグワールドから帰還した時など） */
+  initialWorldId?: string;
 }
 
 interface DriftingBgCloud {
@@ -57,6 +62,8 @@ export class WorldMapScene extends Scene {
   private readonly isNewGameSession: boolean;
   private readonly saveMgr: SaveManager;
   private readonly unlockNotice: string | null;
+  private readonly enableDebugWorld: boolean;
+  private readonly initialWorldId: string | null;
 
   private currentWorld!: WorldMapData;
   private selectedNodeIndex = 0;
@@ -112,6 +119,8 @@ export class WorldMapScene extends Scene {
     this.isNewGameSession = options.isNewGameSession ?? false;
     this.saveMgr = options.saveManager ?? defaultSaveManager;
     this.unlockNotice = options.unlockNotice ?? null;
+    this.enableDebugWorld = options.enableDebugWorld ?? BUILD_CONFIG.enableDebugWorld;
+    this.initialWorldId = options.initialWorldId ?? null;
   }
 
   /** 現在表示中のワールドID（テスト・デバッグ参照用） */
@@ -138,11 +147,17 @@ export class WorldMapScene extends Scene {
     this.root.addChild(this.bgLayer, this.mapLayer, this.uiLayer);
 
     // 初期ワールド＆選択ノードを決定
-    const unlockedWorlds = getUnlockedWorlds(this.saveData.unlockedWorldIds);
-    const matchedWorld = unlockedWorlds.find((w) => w.id === this.saveData.currentWorldId);
+    const unlockedWorlds = getUnlockedWorlds(
+      this.saveData.unlockedWorldIds,
+      this.enableDebugWorld,
+    );
+    const targetWorldId = this.initialWorldId ?? this.saveData.currentWorldId;
+    const matchedWorld = unlockedWorlds.find((w) => w.id === targetWorldId);
     this.currentWorld = matchedWorld ?? unlockedWorlds[0]!;
 
-    const candidateIdx = getStageNodeIndex(this.currentWorld, this.saveData.currentStageNodeId);
+    const candidateIdx = this.currentWorld.isDebugWorld
+      ? 0
+      : getStageNodeIndex(this.currentWorld, this.saveData.currentStageNodeId);
     this.selectedNodeIndex = isStageNodeUnlocked(
       this.currentWorld,
       candidateIdx,
@@ -278,9 +293,12 @@ export class WorldMapScene extends Scene {
     this.selectNode(nextIdx, true);
   }
 
-  /** 指定ワールドへ切り替える（マップ1クリア後のマップ選択UI用） */
+  /** 指定ワールドへ切り替える（マップ選択UI用） */
   public cycleWorld(delta: -1 | 1): void {
-    const unlockedWorlds = getUnlockedWorlds(this.saveData.unlockedWorldIds);
+    const unlockedWorlds = getUnlockedWorlds(
+      this.saveData.unlockedWorldIds,
+      this.enableDebugWorld,
+    );
     if (unlockedWorlds.length <= 1) return;
 
     const curIdx = unlockedWorlds.findIndex((w) => w.id === this.currentWorld.id);
@@ -289,9 +307,11 @@ export class WorldMapScene extends Scene {
     if (nextWorld.id === this.currentWorld.id) return;
 
     this.currentWorld = nextWorld;
-    this.saveData.currentWorldId = nextWorld.id;
     this.selectedNodeIndex = 0;
-    this.saveData.currentStageNodeId = nextWorld.nodes[0]!.id;
+    if (!nextWorld.isDebugWorld) {
+      this.saveData.currentWorldId = nextWorld.id;
+      this.saveData.currentStageNodeId = nextWorld.nodes[0]!.id;
+    }
     this.game.sound?.playSe('ui-select');
     this.rebuildWorldView(true);
   }
@@ -310,8 +330,10 @@ export class WorldMapScene extends Scene {
       return;
     }
 
-    this.saveData.currentWorldId = this.currentWorld.id;
-    this.saveData.currentStageNodeId = node.id;
+    if (!this.currentWorld.isDebugWorld) {
+      this.saveData.currentWorldId = this.currentWorld.id;
+      this.saveData.currentStageNodeId = node.id;
+    }
 
     this.game.sound?.playSe('ui-confirm');
     this.game.scenes.changeScene(
@@ -321,6 +343,7 @@ export class WorldMapScene extends Scene {
         stageNodeId: node.id,
         isNewGameSession: this.isNewGameSession,
         saveManager: this.saveMgr,
+        enableDebugWorld: this.enableDebugWorld,
       }),
     );
   }
@@ -342,8 +365,10 @@ export class WorldMapScene extends Scene {
 
     const changed = index !== this.selectedNodeIndex;
     this.selectedNodeIndex = index;
-    this.saveData.currentWorldId = this.currentWorld.id;
-    this.saveData.currentStageNodeId = node.id;
+    if (!this.currentWorld.isDebugWorld) {
+      this.saveData.currentWorldId = this.currentWorld.id;
+      this.saveData.currentStageNodeId = node.id;
+    }
 
     if (animate) {
       this.moveFromX = this.playerX;
@@ -410,9 +435,25 @@ export class WorldMapScene extends Scene {
     const w = this.game.width;
     const h = this.game.height;
     const isStarry = world.theme === 'starry-sky';
+    const isDebug = world.theme === 'debug-grid';
 
     const sky = new Graphics();
-    if (isStarry) {
+    if (isDebug) {
+      // デバッグランド：開発用ブループリント方眼グリッド背景
+      sky.rect(0, 0, w, h).fill(0x0f172a);
+      for (let gx = 0; gx <= w; gx += 40) {
+        sky
+          .moveTo(gx, 0)
+          .lineTo(gx, h)
+          .stroke({ color: 0x38bdf8, width: gx % 160 === 0 ? 1.5 : 1, alpha: gx % 160 === 0 ? 0.28 : 0.12 });
+      }
+      for (let gy = 0; gy <= h; gy += 40) {
+        sky
+          .moveTo(0, gy)
+          .lineTo(w, gy)
+          .stroke({ color: 0x38bdf8, width: gy % 160 === 0 ? 1.5 : 1, alpha: gy % 160 === 0 ? 0.28 : 0.12 });
+      }
+    } else if (isStarry) {
       sky.rect(0, 0, w, h).fill(0x1e1b4b);
       sky.rect(0, h * 0.35, w, h * 0.65).fill({ color: 0x4c1d95, alpha: 0.45 });
     } else {
@@ -1108,12 +1149,19 @@ export class WorldMapScene extends Scene {
     this.statusSummaryText.text =
       `残機 ×${this.saveData.lives}   ♥ ${this.saveData.hp}/${this.saveData.maxHp}${mpText}${skillText}${swordText}`;
 
-    // マップ1（1-5）クリア後のみマップ選択UIを表示
-    const showWorldSelect = hasClearedWorld1(this.saveData.clearedStageIds);
+    // マップ1（1-5）クリア後、または開発ビルド（デバッグワールド有効時）にマップ選択UIを表示
+    const showWorldSelect = canShowWorldSelect(
+      this.saveData.clearedStageIds,
+      this.enableDebugWorld,
+    );
     this.worldSelectContainer.visible = showWorldSelect;
     if (showWorldSelect) {
-      const unlockedWorlds = getUnlockedWorlds(this.saveData.unlockedWorldIds);
-      this.worldSelectLabel.text = `マップ選択: W${this.currentWorld.worldNumber} ${this.currentWorld.name}`;
+      const unlockedWorlds = getUnlockedWorlds(
+        this.saveData.unlockedWorldIds,
+        this.enableDebugWorld,
+      );
+      const devPrefix = this.currentWorld.isDebugWorld ? '🛠 ' : '';
+      this.worldSelectLabel.text = `マップ選択: ${devPrefix}W${this.currentWorld.worldNumber} ${this.currentWorld.name}`;
       const canSwitch = unlockedWorlds.length > 1;
       this.prevWorldBtn.view.visible = canSwitch;
       this.nextWorldBtn.view.visible = canSwitch;
@@ -1126,12 +1174,18 @@ export class WorldMapScene extends Scene {
 
     const cleared = isStageNodeCleared(node.id, this.saveData.clearedStageIds);
     this.stageInfoTitle.text = `STAGE ${node.label}  ${node.name}`;
-    this.stageInfoSub.text = cleared
-      ? '★ クリア済み！ 何度でもちょうせんできるよ'
-      : node.isFinalStage
-        ? '👑 ワールド最終ステージ！ クリアで次のマップへ'
-        : '✨ あたらしいステージにちょうせんしよう！';
-    this.stageInfoSub.style.fill = cleared ? 0x059669 : 0x64748b;
+    this.stageInfoSub.text = this.currentWorld.isDebugWorld
+      ? '🛠 デバッグ用ステージ（プレイ結果はセーブデータに保存されません）'
+      : cleared
+        ? '★ クリア済み！ 何度でもちょうせんできるよ'
+        : node.isFinalStage
+          ? '👑 ワールド最終ステージ！ クリアで次のマップへ'
+          : '✨ あたらしいステージにちょうせんしよう！';
+    this.stageInfoSub.style.fill = this.currentWorld.isDebugWorld
+      ? 0x0284c7
+      : cleared
+        ? 0x059669
+        : 0x64748b;
   }
 
   private showUnlockNotice(message: string): void {
