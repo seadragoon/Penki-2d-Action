@@ -115,13 +115,13 @@ describe('parseTilemapStage（タイルマップローダー）', () => {
     expect(stage.enemies?.map((e) => e.kind)).toEqual(['flyer', 'patrol', 'jumper']);
   });
 
-  it('ギミック・アイテム記号（^: トゲ結合, H/V: 動く足場, M: チェックポイント, T: 宝箱, K/O/S: アイテム）を正しく抽出する', () => {
+  it('ギミック・アイテム記号（^: トゲ結合, H/V: 動く足場, M: チェックポイント, T: 宝箱, K/O/S/D: アイテム）を正しく抽出する', () => {
     const stage = parseTilemapStage({
       id: 'gimmick-markers',
       name: 'Gimmick Markers',
       tileSize: 40,
       grid: [
-        '.S.O.K......',
+        '.S.O.K.D....',
         'TP.^^^.H.V.M',
         '###########G',
         '############',
@@ -139,12 +139,17 @@ describe('parseTilemapStage（タイルマップローダー）', () => {
     expect(stage.movingPlatforms?.[1]?.moveX).toBe(0);
     expect(stage.movingPlatforms?.[1]?.moveY).toBeLessThan(0);
 
-    // チェックポイント ('M')、宝箱 ('T': sword)、アイテム ('S': sword, 'O': mikan, 'K': cake)
+    // チェックポイント ('M')、宝箱 ('T': sword)、アイテム ('S': sword, 'O': mikan, 'K': cake, 'D': doctor-yellow)
     expect(stage.checkpoints).toHaveLength(1);
     expect(stage.chests).toHaveLength(1);
     expect(stage.chests?.[0]?.contents).toBe('sword');
-    expect(stage.items).toHaveLength(3);
-    expect(stage.items?.map((it) => it.kind)).toEqual(['sword', 'mikan', 'cake']);
+    expect(stage.items).toHaveLength(4);
+    expect(stage.items?.map((it) => it.kind)).toEqual([
+      'sword',
+      'mikan',
+      'cake',
+      'doctor-yellow',
+    ]);
   });
 
   it('未知の記号を拡張マーカー（markers）として保持し、行長不一致やスポーン欠落時は例外を投げる', () => {
@@ -198,6 +203,7 @@ describe('本番ステージデータ（STAGES: stage1.json / stage2.json）の�
       expect((stage.chests ?? []).length).toBeGreaterThan(0);
       expect((stage.items ?? []).some((it) => it.kind === 'cake')).toBe(true);
       expect((stage.items ?? []).some((it) => it.kind === 'mikan')).toBe(true);
+      expect((stage.items ?? []).some((it) => it.kind === 'doctor-yellow')).toBe(true);
 
       // 宝箱のすぐ足元にソリッド床が存在すること
       for (const ch of stage.chests ?? []) {

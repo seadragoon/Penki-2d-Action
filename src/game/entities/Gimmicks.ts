@@ -463,6 +463,11 @@ const CHEST_REVEAL_META: Record<
     badgeBorder: 0xf472b6,
     rayColor: 0xf9a8d4,
   },
+  'doctor-yellow': {
+    label: '★ 1UP! ドクターイエロー ★',
+    badgeBorder: 0xfacc15,
+    rayColor: 0xfef08a,
+  },
 };
 
 /**

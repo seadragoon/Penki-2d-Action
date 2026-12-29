@@ -8,8 +8,8 @@ import {
 import { getItemTextures } from '../assets/itemAssets';
 import { GIMMICK_CONFIG } from '../config/constants';
 
-/** サポートするステージアイテム種別（'cake': HP回復ケーキ, 'mikan': 無敵＆空中無限ジャンプみかん, 'sword': 装備剣） */
-export type StageItemKind = 'cake' | 'mikan' | 'sword';
+/** サポートするステージアイテム種別（'cake': HP回復ケーキ, 'mikan': 無敵＆空中無限ジャンプみかん, 'sword': 装備剣, 'doctor-yellow': 1UPドクターイエロー） */
+export type StageItemKind = 'cake' | 'mikan' | 'sword' | 'doctor-yellow';
 
 /** アイテムのスポーン配置定義 */
 export interface StageItemSpawnData {
@@ -31,6 +31,7 @@ export interface StageItemTarget {
   heal(amount: number): number;
   activateMikanPower?(durationSec: number): void;
   equipSword?(): void;
+  addExtraLife?(count: number): void;
 }
 
 /** アイテム見た目の抽象インターフェース（後からスプライトへ差し替え可能） */
@@ -247,6 +248,107 @@ export class SwordItemVisual implements IStageItemVisual {
   }
 }
 
+/**
+ * ドクターイエロー（1UP）アイテムのビジュアル。
+ * 新幹線923形をモチーフにした鮮やかな黄色の流線型ノーズ車体＋青帯＋運転席窓＋ヘッドライト＋ゴールド光輪。
+ */
+export class DoctorYellowItemVisual implements IStageItemVisual {
+  public readonly view = new Container();
+
+  private readonly halo = new Graphics();
+  private readonly itemRoot = new Container();
+  private readonly trainGraphic = new Graphics();
+  private readonly sparkleGraphics = new Graphics();
+  private animTimer = 0;
+
+  constructor() {
+    this.halo
+      .circle(0, -12, 22)
+      .fill({ color: 0xfacc15, alpha: 0.25 })
+      .circle(0, -12, 15)
+      .fill({ color: 0x60a5fa, alpha: 0.22 });
+
+    const g = this.trainGraphic;
+
+    // 台車・車輪（ダークスレート）
+    g.roundRect(-16, -6, 30, 4, 2).fill(0x334155);
+    g.circle(-11, -3, 2.3).fill(0x1e293b).circle(-5, -3, 2.3).fill(0x1e293b);
+    g.circle(4, -3, 2.3).fill(0x1e293b).circle(9, -3, 2.3).fill(0x1e293b);
+
+    // 鮮やかな黄色の流線型ボディ（左後端〜右ノーズ先頭）
+    g.poly([
+      -17, -6,
+      -17, -18,
+      -15, -20,
+      3, -20,
+      10, -16,
+      18, -10.5,
+      19, -8,
+      17, -6,
+    ])
+      .fill(0xfacc15)
+      .stroke({ color: 0xa16207, width: 1.5 });
+
+    // 上部の光沢ハイライト
+    g.roundRect(-15, -18.8, 17, 2.6, 1.3).fill({ color: 0xfef9c3, alpha: 0.9 });
+
+    // シンボルの青帯（2段ストライプ）
+    g.poly([
+      -16.5, -11.5,
+      12.5, -11.5,
+      15.5, -9.8,
+      -16.5, -9.8,
+    ]).fill(0x1d4ed8);
+    g.poly([
+      -16.5, -8.8,
+      16.2, -8.8,
+      17.2, -7.8,
+      -16.5, -7.8,
+    ]).fill(0x2563eb);
+
+    // 運転席キャノピー窓（流線型の濃いブルー）
+    g.poly([
+      2.5, -18.6,
+      8.5, -15.6,
+      10.8, -13.4,
+      3.0, -13.4,
+    ]).fill(0x0f172a);
+    g.poly([4.2, -17.6, 7.6, -15.6, 6.2, -14.2, 4.0, -14.2]).fill({
+      color: 0xbae6fd,
+      alpha: 0.75,
+    });
+
+    // 客室・検測用の小窓
+    g.roundRect(-13.5, -16.8, 4.2, 3.6, 1).fill(0x1e3a8a);
+    g.roundRect(-7.5, -16.8, 4.2, 3.6, 1).fill(0x1e3a8a);
+    g.roundRect(-1.8, -16.8, 3.6, 3.6, 1).fill(0x1e3a8a);
+
+    // 先頭ヘッドライト（白＋黄のきらめき）
+    g.circle(15.2, -11.2, 1.9).fill(0xffffff);
+    g.circle(16.2, -11.2, 1.2).fill(0xfef08a);
+
+    this.itemRoot.addChild(this.trainGraphic);
+    this.view.addChild(this.halo, this.itemRoot, this.sparkleGraphics);
+  }
+
+  public update(bobOffsetY: number, collectProgress: number | null, dt: number): void {
+    this.animTimer += dt;
+    const pulse = 1 + Math.sin(this.animTimer * 5.8) * 0.09;
+    this.halo.scale.set(pulse, pulse);
+
+    updateFloatingItemVisual(
+      this.view,
+      this.halo,
+      this.itemRoot,
+      this.sparkleGraphics,
+      bobOffsetY,
+      collectProgress,
+      0xfacc15,
+      0x2563eb,
+    );
+  }
+}
+
 /** アイテム種別に応じた見た目インスタンスを生成するヘルパー（宝箱開封ショーケースでも利用） */
 export function createStageItemVisual(kind: StageItemKind): IStageItemVisual {
   switch (kind) {
@@ -254,6 +356,8 @@ export function createStageItemVisual(kind: StageItemKind): IStageItemVisual {
       return new SwordItemVisual();
     case 'mikan':
       return new MikanItemVisual();
+    case 'doctor-yellow':
+      return new DoctorYellowItemVisual();
     case 'cake':
       return new CakeItemVisual();
   }
@@ -511,6 +615,39 @@ export class SwordItem extends BaseStageItem {
   }
 }
 
+/**
+ * 4. 1UPアイテム：ドクターイエロー（DoctorYellowItem）
+ * - 取得すると自機（残機）が +1 される
+ */
+export class DoctorYellowItem extends BaseStageItem {
+  public readonly kind = 'doctor-yellow' as const;
+  public readonly extraLives: number;
+
+  constructor(id: string, data: StageItemSpawnData, visual?: IStageItemVisual) {
+    super({
+      id,
+      x: data.x,
+      y: data.y,
+      width: GIMMICK_CONFIG.doctorYellow.width,
+      height: GIMMICK_CONFIG.doctorYellow.height,
+      bobAmplitude: GIMMICK_CONFIG.doctorYellow.bobAmplitude,
+      bobAngularSpeed: GIMMICK_CONFIG.doctorYellow.bobAngularSpeed,
+      collectDuration: GIMMICK_CONFIG.doctorYellow.collectDuration,
+      visual: visual ?? new DoctorYellowItemVisual(),
+    });
+    this.extraLives = GIMMICK_CONFIG.doctorYellow.extraLives;
+  }
+
+  public tryCollectBy(target: StageItemTarget): boolean {
+    if (!this.isActive || target.hp <= 0) return false;
+    if (!intersectsAABB(target.bounds, this.bounds)) return false;
+
+    if (!this.collect()) return false;
+    target.addExtraLife?.(this.extraLives);
+    return true;
+  }
+}
+
 /** スポーン設定から対応するアイテムインスタンスを生成するファクトリ */
 export function createStageItem(
   id: string,
@@ -522,6 +659,8 @@ export function createStageItem(
       return new MikanItem(id, data, visual);
     case 'sword':
       return new SwordItem(id, data, visual);
+    case 'doctor-yellow':
+      return new DoctorYellowItem(id, data, visual);
     case 'cake':
       return new CakeItem(id, data, visual);
   }

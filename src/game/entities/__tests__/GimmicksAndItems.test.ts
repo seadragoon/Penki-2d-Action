@@ -6,7 +6,7 @@ import { DEFAULT_KEY_BINDINGS, GIMMICK_CONFIG, PLAYER_CONFIG } from '../../confi
 import { Checkpoint, MovingPlatform, SpikeHazard, TreasureChest } from '../Gimmicks';
 import { Player } from '../Player';
 import type { ICharacterVisual } from '../PlayerVisual';
-import { CakeItem, DroppedSword, MikanItem, SwordItem } from '../StageItem';
+import { CakeItem, DoctorYellowItem, DroppedSword, MikanItem, SwordItem } from '../StageItem';
 import { SwordShockwave } from '../SwordShockwave';
 
 beforeAll(() => {
@@ -539,5 +539,46 @@ describe('ステージギミック（SpikeHazard / MovingPlatform / Checkpoint�
     // 最大射程（256px）を飛び切ると自動消滅すること
     expect(wave.isAlive).toBe(false);
     expect(wave.distanceTraveled).toBeGreaterThanOrEqual(PLAYER_CONFIG.swordShockwaveRange);
+  });
+
+  it('DoctorYellowItem: 体力満タンでも取得でき、addExtraLife(1) が1回だけ呼ばれて消滅・reset()で復活する', () => {
+    const { player } = createTestPlayer();
+    player.spawnAt(200, 300);
+
+    const dyItem = new DoctorYellowItem('dy-1', {
+      kind: 'doctor-yellow',
+      x: 205,
+      y: 310,
+    });
+
+    let addedLives = 0;
+    const target = {
+      bounds: player.bounds,
+      hp: player.hp,
+      maxHp: player.maxHp,
+      heal: (amount: number) => player.heal(amount),
+      addExtraLife: (count: number) => {
+        addedLives += count;
+      },
+    };
+
+    expect(dyItem.isActive).toBe(true);
+    expect(dyItem.tryCollectBy(target)).toBe(true);
+    expect(addedLives).toBe(1);
+    expect(dyItem.isActive).toBe(false);
+    // 二重取得されない
+    expect(dyItem.tryCollectBy(target)).toBe(false);
+    expect(addedLives).toBe(1);
+
+    const frames = Math.ceil(GIMMICK_CONFIG.doctorYellow.collectDuration / DT) + 2;
+    for (let i = 0; i < frames; i++) {
+      dyItem.fixedUpdate(DT);
+    }
+    expect(dyItem.isRemoved).toBe(true);
+    expect(dyItem.container.visible).toBe(false);
+
+    dyItem.reset();
+    expect(dyItem.isActive).toBe(true);
+    expect(dyItem.container.visible).toBe(true);
   });
 });

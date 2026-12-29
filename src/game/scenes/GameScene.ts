@@ -37,6 +37,7 @@ import { formatHudTime, formatScore, GameHud } from '../ui/GameHud';
 import { GameOverModal, type GameOverAction } from '../ui/GameOverModal';
 import { PauseModal, type PauseMenuAction } from '../ui/PauseModal';
 import { PopButton } from '../ui/PopButton';
+import { FloatingTextSystem } from '../vfx/FloatingTextSystem';
 import {
   emitAttackHitEffect,
   emitCelebrationSparkles,
@@ -71,6 +72,7 @@ export class GameScene extends Scene {
   private readonly itemLayer = new Container();
   private readonly enemyLayer = new Container();
   private readonly particles = new ParticleSystem();
+  private readonly floatingTexts = new FloatingTextSystem();
   private readonly debugOverlay = new Graphics();
   private readonly uiContainer = new Container();
 
@@ -240,6 +242,7 @@ export class GameScene extends Scene {
     if (this.phase === 'miss') {
       this.phaseTimer -= dt;
       this.particles.update(dt);
+      this.floatingTexts.update(dt);
       this.camera.updateShake(dt);
       this.camera.applyTo(this.worldContainer);
       this.refreshHud(dt);
@@ -257,6 +260,7 @@ export class GameScene extends Scene {
     // 4. 中間ステージクリア選択モーダル中の更新
     if (this.phase === 'stage-clear') {
       this.particles.update(dt);
+      this.floatingTexts.update(dt);
       this.updateStageClearModalInput();
       return;
     }
@@ -265,6 +269,7 @@ export class GameScene extends Scene {
     if (this.phase === 'all-clear-transition') {
       this.phaseTimer -= dt;
       this.particles.update(dt);
+      this.floatingTexts.update(dt);
       this.refreshHud(dt);
       if (this.phaseTimer <= 0 || input.isJustPressed('confirm')) {
         this.goToResultScene();
@@ -295,6 +300,7 @@ export class GameScene extends Scene {
     if (this.hitstopTimer > 0) {
       this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
       this.particles.update(dt);
+      this.floatingTexts.update(dt);
       this.camera.updateShake(dt);
       this.camera.applyTo(this.worldContainer);
       this.refreshHud(dt);
@@ -347,8 +353,9 @@ export class GameScene extends Scene {
     this.spawnPendingDroppedSword();
     this.updateDroppedSwords(dt);
 
-    // 6. パーティクル・HUD 表示の同期
+    // 6. パーティクル・ポップアップ・HUD 表示の同期
     this.particles.update(dt);
+    this.floatingTexts.update(dt);
     this.refreshHud(dt);
 
     if (this.showDebugColliders) {
@@ -525,7 +532,7 @@ export class GameScene extends Scene {
   /** 宝箱から獲得したアイテムの効果・スコア・演出を適用する */
   private applyChestReward(
     chest: TreasureChest,
-    kind: 'sword' | 'mikan' | 'cake',
+    kind: 'sword' | 'mikan' | 'cake' | 'doctor-yellow',
   ): void {
     const cx = chest.bounds.x + chest.bounds.width * 0.5;
     const cy = chest.bounds.y;
@@ -543,6 +550,15 @@ export class GameScene extends Scene {
       this.player.activateMikanPower();
       emitCelebrationSparkles(this.particles, cx, cy, 'mikan');
       this.game.sound?.playSe('powerup');
+      return;
+    }
+
+    if (kind === 'doctor-yellow') {
+      this.lives += GIMMICK_CONFIG.doctorYellow.extraLives;
+      emitCelebrationSparkles(this.particles, cx, cy, 'one-up');
+      this.spawnOneUpPopup();
+      this.game.sound?.playSe('one-up');
+      this.refreshHud(0);
       return;
     }
 
@@ -746,6 +762,17 @@ export class GameScene extends Scene {
             'sword',
           );
           this.game.sound?.playSe('sword-equip');
+        } else if (item.kind === 'doctor-yellow') {
+          this.lives += GIMMICK_CONFIG.doctorYellow.extraLives;
+          this.addScore(SCORE_CONFIG.doctorYellowCollect);
+          emitCelebrationSparkles(
+            this.particles,
+            this.player.centerX,
+            this.player.centerY,
+            'one-up',
+          );
+          this.spawnOneUpPopup();
+          this.game.sound?.playSe('one-up');
         } else {
           this.addScore(SCORE_CONFIG.cakeCollect);
           emitCelebrationSparkles(
@@ -975,6 +1002,7 @@ export class GameScene extends Scene {
       this.enemyLayer,
       this.player.container,
       this.particles.container,
+      this.floatingTexts.container,
       this.debugOverlay,
     ]) {
       if (layer.parent === this.worldContainer) {
@@ -982,7 +1010,7 @@ export class GameScene extends Scene {
       }
     }
 
-    // 新ステージ描画とギミック・アイテム・敵・プレイヤー・パーティクル・デバッグレイヤー配置
+    // 新ステージ描画とギミック・アイテム・敵・プレイヤー・パーティクル・ポップアップ・デバッグレイヤー配置
     this.stageView = new StageView(this.currentStage);
     this.spawnStageGimmicksAndItems();
     this.spawnStageEnemies();
@@ -995,6 +1023,7 @@ export class GameScene extends Scene {
       this.enemyLayer,
       this.player.container,
       this.particles.container,
+      this.floatingTexts.container,
       this.debugOverlay,
     );
 
@@ -1120,9 +1149,24 @@ export class GameScene extends Scene {
     this.shockwaves = [];
   }
 
+  /** プレイヤーの頭上に「1UP」ポップアップを表示する */
+  private spawnOneUpPopup(): void {
+    this.floatingTexts.spawn({
+      text: '1UP',
+      x: this.player.centerX,
+      y: this.player.y - 14,
+      fill: 0xfacc15,
+      strokeColor: 0x1d4ed8,
+      fontSize: 28,
+      riseSpeed: 62,
+      lifetime: 1.05,
+    });
+  }
+
   private respawnPlayer(resetEquipment = true): void {
     this.hitstopTimer = 0;
     this.particles.clear();
+    this.floatingTexts.clear();
     this.clearDroppedSwords();
     this.clearShockwaves();
     this.player.spawnAt(

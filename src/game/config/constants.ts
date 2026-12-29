@@ -259,6 +259,17 @@ export const GIMMICK_CONFIG = {
     collectDuration: 0.28,
   },
 
+  /** 1UPアイテム：ドクターイエロー（自機 +1） */
+  doctorYellow: {
+    width: 38,
+    height: 24,
+    /** 取得時の残機増加数 */
+    extraLives: 1,
+    bobAmplitude: 4.0,
+    bobAngularSpeed: 3.8,
+    collectDuration: 0.34,
+  },
+
   /** 被弾時にぴょーんと飛ばされるドロップ剣 */
   droppedSword: {
     width: 28,
@@ -296,6 +307,8 @@ export const SCORE_CONFIG = {
   mikanCollect: 100,
   /** 剣取得時のスコア */
   swordCollect: 100,
+  /** ドクターイエロー（1UP）取得時のスコア */
+  doctorYellowCollect: 300,
   /** 宝箱開封ボーナス */
   chestOpenBonus: 100,
   /** チェックポイント初回通過ボーナス */

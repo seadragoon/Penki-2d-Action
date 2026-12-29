@@ -24,6 +24,7 @@ export type GameSeId =
   | 'player-hurt'
   | 'heal'
   | 'powerup'
+  | 'one-up'
   | 'checkpoint'
   | 'stage-clear'
   | 'ui-select'
@@ -210,6 +211,20 @@ export function registerDefaultGameSounds(soundManager: SoundManager): void {
       { startSec: 0.14, durationSec: 0.1, freqStart: 880.0, wave: 'triangle', gain: 0.52 },
       { startSec: 0.21, durationSec: 0.12, freqStart: 1174.66, wave: 'sine', gain: 0.55 },
       { startSec: 0.3, durationSec: 0.2, freqStart: 1479.98, wave: 'sine', gain: 0.5 },
+    ]),
+  );
+
+  // 7c. ドクターイエロー1UP（王道の明るい上昇チャイム♪）
+  soundManager.registerBuffer(
+    'one-up',
+    'se',
+    synthesizeWav(0.62, [
+      { startSec: 0.0, durationSec: 0.1, freqStart: 659.25, wave: 'triangle', gain: 0.48 },
+      { startSec: 0.08, durationSec: 0.1, freqStart: 783.99, wave: 'triangle', gain: 0.48 },
+      { startSec: 0.16, durationSec: 0.1, freqStart: 1318.51, wave: 'triangle', gain: 0.5 },
+      { startSec: 0.24, durationSec: 0.1, freqStart: 1046.5, wave: 'triangle', gain: 0.5 },
+      { startSec: 0.32, durationSec: 0.1, freqStart: 1174.66, wave: 'triangle', gain: 0.52 },
+      { startSec: 0.4, durationSec: 0.22, freqStart: 1567.98, wave: 'sine', gain: 0.56 },
     ]),
   );
 
