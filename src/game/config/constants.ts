@@ -81,6 +81,31 @@ export const PLAYER_CONFIG = {
   wingSwingOffsetX: 6,
   wingSwingOffsetY: 8,
 
+  /** 剣装備時の通常攻撃（前方〜頭上の220°に円弧状に広がるソードスラッシュ）：背面判定なし */
+  swordSlashStartup: 0.025,
+  swordSlashActive: 0.17,
+  swordSlashCooldown: 0.27,
+  swordSlashDamage: 1,
+  swordSlashWidth: 114,
+  swordSlashHeight: 104,
+  swordSlashOffsetX: 32,
+  swordSlashOffsetY: -42,
+
+  /** 剣の溜め攻撃（前方へ飛ばす衝撃波）：剣の前方リーチ(82px)の約3.1倍(256px)飛行、上下範囲は広げず前方胴体高さのみ */
+  /** 攻撃ボタン長押しで溜め構え・エフェクトが見え始める秒数 */
+  swordChargeVisualStart: 0.07,
+  /** 溜め完了（衝撃波発射可能）になる長押し秒数 */
+  swordChargeDuration: 0.55,
+  /** 衝撃波のダメージ量 */
+  swordShockwaveDamage: 1,
+  /** 衝撃波の飛行速度 (px/s) */
+  swordShockwaveSpeed: 620,
+  /** 衝撃波の最大飛行距離 (px, 通常剣リーチ約82pxの約3.1倍) */
+  swordShockwaveRange: 256,
+  /** 衝撃波の当たり判定サイズ (px, 上下には広げず前方のみ) */
+  swordShockwaveWidth: 34,
+  swordShockwaveHeight: 38,
+
   /** 踏みつけ攻撃のダメージ量 */
   stompDamage: 1,
   /** 踏みつけ成功時に敵の上で跳ねる小ジャンプ初速 (px/s, 上向きが負) */
@@ -224,6 +249,38 @@ export const GIMMICK_CONFIG = {
     /** 取得時のポップ消滅演出時間 (秒) */
     collectDuration: 0.28,
   },
+
+  /** 装備アイテム：剣（フィールド配置用） */
+  sword: {
+    width: 30,
+    height: 30,
+    bobAmplitude: 4.5,
+    bobAngularSpeed: 3.3,
+    collectDuration: 0.28,
+  },
+
+  /** 被弾時にぴょーんと飛ばされるドロップ剣 */
+  droppedSword: {
+    width: 28,
+    height: 28,
+    /** 弾き飛ばされる水平初速・上向き初速 (px/s) */
+    launchSpeedX: 195,
+    launchSpeedY: -440,
+    /** 重力加速度 (px/s^2) */
+    gravity: 1450,
+    /** 飛び出した直後に重なりっぱなしで即回収されないための猶予時間 (秒) */
+    pickupGraceDuration: 0.28,
+    /** 回収可能になってから消滅するまでの制限時間 (秒, 約3秒) */
+    collectibleDuration: 3.0,
+  },
+
+  /** 宝箱ギミック（マス上でジャンプボタンを押して開封） */
+  chest: {
+    width: 40,
+    height: 34,
+    /** 開封時に飛び出す獲得アイテム演出の表示時間 (秒) */
+    revealDuration: 1.35,
+  },
 } as const;
 
 /** スコア加算テーブル */
@@ -237,6 +294,10 @@ export const SCORE_CONFIG = {
   cakeCollect: 50,
   /** みかん取得時のスコア */
   mikanCollect: 100,
+  /** 剣取得時のスコア */
+  swordCollect: 100,
+  /** 宝箱開封ボーナス */
+  chestOpenBonus: 100,
   /** チェックポイント初回通過ボーナス */
   checkpointBonus: 200,
   /** ステージクリア基本ボーナス */

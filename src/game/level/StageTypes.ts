@@ -4,6 +4,7 @@ import type {
   CheckpointSpawnData,
   MovingPlatformSpawnData,
   SpikeSpawnData,
+  TreasureChestSpawnData,
 } from '../entities/Gimmicks';
 import type { StageItemSpawnData } from '../entities/StageItem';
 
@@ -53,6 +54,7 @@ export interface StageData {
   spikes?: SpikeSpawnData[];
   movingPlatforms?: MovingPlatformSpawnData[];
   checkpoints?: CheckpointSpawnData[];
+  chests?: TreasureChestSpawnData[];
   items?: StageItemSpawnData[];
   markers?: StageMarker[];
 }

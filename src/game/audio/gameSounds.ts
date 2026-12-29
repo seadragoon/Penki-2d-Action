@@ -13,6 +13,12 @@ export type GameSeId =
   | 'jump'
   | 'stomp'
   | 'attack'
+  | 'sword-attack'
+  | 'sword-charge-ready'
+  | 'sword-shockwave'
+  | 'sword-equip'
+  | 'sword-drop'
+  | 'chest-open'
   | 'enemy-hit'
   | 'enemy-defeat'
   | 'player-hurt'
@@ -84,6 +90,71 @@ export function registerDefaultGameSounds(soundManager: SoundManager): void {
     synthesizeWav(0.16, [
       { startSec: 0, durationSec: 0.11, freqStart: 600, freqEnd: 240, wave: 'noise', gain: 0.28 },
       { startSec: 0.02, durationSec: 0.12, freqStart: 880, freqEnd: 1320, wave: 'sine', gain: 0.32 },
+    ]),
+  );
+
+  // 3b. 剣スラッシュ攻撃（シャキーン☆ 伸びやかなクリスタル斬撃音）
+  soundManager.registerBuffer(
+    'sword-attack',
+    'se',
+    synthesizeWav(0.22, [
+      { startSec: 0, durationSec: 0.14, freqStart: 850, freqEnd: 320, wave: 'noise', gain: 0.32 },
+      { startSec: 0, durationSec: 0.08, freqStart: 1046.5, freqEnd: 1567.98, wave: 'triangle', gain: 0.44 },
+      { startSec: 0.05, durationSec: 0.16, freqStart: 1567.98, freqEnd: 1174.66, wave: 'sine', gain: 0.36 },
+    ]),
+  );
+
+  // 3b-2. 剣チャージ完了音（キラーン♪ 高音クリスタルベル）
+  soundManager.registerBuffer(
+    'sword-charge-ready',
+    'se',
+    synthesizeWav(0.22, [
+      { startSec: 0, durationSec: 0.07, freqStart: 1046.5, freqEnd: 1318.5, wave: 'sine', gain: 0.4 },
+      { startSec: 0.05, durationSec: 0.16, freqStart: 1567.98, freqEnd: 2093.0, wave: 'sine', gain: 0.44 },
+    ]),
+  );
+
+  // 3b-3. 剣の溜め衝撃波発射音（ズバァン☆ ソニックウェーブ）
+  soundManager.registerBuffer(
+    'sword-shockwave',
+    'se',
+    synthesizeWav(0.3, [
+      { startSec: 0, durationSec: 0.22, freqStart: 1200, freqEnd: 260, wave: 'noise', gain: 0.36 },
+      { startSec: 0, durationSec: 0.12, freqStart: 783.99, freqEnd: 1567.98, wave: 'triangle', gain: 0.48 },
+      { startSec: 0.08, durationSec: 0.2, freqStart: 1318.5, freqEnd: 659.25, wave: 'sine', gain: 0.42 },
+    ]),
+  );
+
+  // 3c. 剣装備音（カチャッ・キラーン♪）
+  soundManager.registerBuffer(
+    'sword-equip',
+    'se',
+    synthesizeWav(0.28, [
+      { startSec: 0, durationSec: 0.07, freqStart: 659.25, freqEnd: 880, wave: 'triangle', gain: 0.48 },
+      { startSec: 0.06, durationSec: 0.2, freqStart: 1318.5, wave: 'sine', gain: 0.5 },
+    ]),
+  );
+
+  // 3d. 被弾時の剣ドロップ音（ぴょーん… 上昇→下降バウンド音）
+  soundManager.registerBuffer(
+    'sword-drop',
+    'se',
+    synthesizeWav(0.28, [
+      { startSec: 0, durationSec: 0.11, freqStart: 440, freqEnd: 740, wave: 'triangle', gain: 0.42 },
+      { startSec: 0.1, durationSec: 0.17, freqStart: 740, freqEnd: 310, wave: 'sine', gain: 0.4 },
+    ]),
+  );
+
+  // 3e. 宝箱開封ファンファーレ（パカッ＋タラララン♪）
+  soundManager.registerBuffer(
+    'chest-open',
+    'se',
+    synthesizeWav(0.54, [
+      { startSec: 0, durationSec: 0.06, freqStart: 220, freqEnd: 360, wave: 'softSquare', gain: 0.42 },
+      { startSec: 0.06, durationSec: 0.11, freqStart: 523.25, wave: 'triangle', gain: 0.46 },
+      { startSec: 0.15, durationSec: 0.11, freqStart: 659.25, wave: 'triangle', gain: 0.48 },
+      { startSec: 0.24, durationSec: 0.11, freqStart: 783.99, wave: 'triangle', gain: 0.5 },
+      { startSec: 0.33, durationSec: 0.2, freqStart: 1046.5, wave: 'sine', gain: 0.54 },
     ]),
   );
 

@@ -1,5 +1,6 @@
 import { Container, Graphics, Text, TextStyle } from 'pixi.js';
 import { GIMMICK_CONFIG } from '../config/constants';
+import { drawKnightSwordGraphic } from '../entities/StageItem';
 import { PopButton } from './PopButton';
 
 /** 毎フレームまたは状態変化時に HUD へ渡す表示データ */
@@ -17,6 +18,8 @@ export interface GameHudState {
   checkpoints: readonly { ratio: number; activated: boolean }[];
   hasReachedCheckpoint: boolean;
   isTouchDevice: boolean;
+  /** 剣を装備中か（ステータスアイコン表示用） */
+  hasSword?: boolean;
   /** みかんパワーアップ（無敵＆空中無限ジャンプ）の残り秒数 */
   mikanPowerRemaining?: number;
   /** F2デバッグON時などに表示するプレイヤー状態タグ */
@@ -62,6 +65,14 @@ export class GameHud {
   private readonly livesText: Text;
   private lastLives = -1;
   private livesPopTimer = 0;
+
+  /** 剣装備ステータスアイコンバッジ（HPハートの右隣） */
+  private readonly swordBadgeContainer = new Container();
+  private readonly swordBadgeBg = new Graphics();
+  private readonly swordBadgeIcon = new Graphics();
+  private readonly swordBadgeText: Text;
+  private lastHasSword: boolean | null = null;
+  private swordPopTimer = 0;
 
   private readonly statusTagText: Text;
   private readonly stageTitleText: Text;
@@ -134,6 +145,31 @@ export class GameHud {
 
     // ハートHPコンテナ
     this.heartContainer.position.set(148, 36);
+
+    // 剣装備ステータスアイコン枠（HPハートのすぐ右隣）
+    drawKnightSwordGraphic(this.swordBadgeIcon, 0.72);
+    this.swordBadgeIcon.position.set(-23, 5);
+    this.swordBadgeIcon.rotation = 0.48;
+
+    this.swordBadgeText = new Text({
+      text: '---',
+      style: new TextStyle({
+        fontFamily: 'sans-serif',
+        fontSize: 11.5,
+        fontWeight: 'bold',
+        fill: 0x94a3b8,
+      }),
+    });
+    this.swordBadgeText.anchor.set(0.5);
+    this.swordBadgeText.position.set(11, 0);
+
+    this.swordBadgeContainer.position.set(304, 36);
+    this.swordBadgeContainer.addChild(
+      this.swordBadgeBg,
+      this.swordBadgeIcon,
+      this.swordBadgeText,
+    );
+    this.redrawSwordBadge(false);
 
     // チェックポイント／デバッグ状態タグ（右上寄せ）
     this.statusTagText = new Text({
@@ -300,6 +336,7 @@ export class GameHud {
       leftCard,
       this.livesBadgeContainer,
       this.heartContainer,
+      this.swordBadgeContainer,
       this.statusTagText,
       this.stageTitleText,
       this.progressBarGraphics,
@@ -414,6 +451,49 @@ export class GameHud {
 
     // 7. みかんパワーアップ残り時間ゲージの更新
     this.updateMikanBuffBar(state.mikanPowerRemaining ?? 0);
+
+    // 8. 剣装備ステータスアイコンの更新
+    this.updateSwordBadge(Boolean(state.hasSword), dt);
+  }
+
+  private updateSwordBadge(equipped: boolean, dt: number): void {
+    if (this.lastHasSword !== equipped) {
+      if (this.lastHasSword !== null) {
+        this.swordPopTimer = 0.28;
+      }
+      this.lastHasSword = equipped;
+      this.redrawSwordBadge(equipped);
+    }
+
+    if (this.swordPopTimer > 0) {
+      this.swordPopTimer = Math.max(0, this.swordPopTimer - dt);
+      const p = 1 - this.swordPopTimer / 0.28;
+      const s = 1 + Math.sin(p * Math.PI) * (equipped ? 0.28 : 0.14);
+      this.swordBadgeContainer.scale.set(s, s);
+    } else {
+      this.swordBadgeContainer.scale.set(1, 1);
+    }
+  }
+
+  private redrawSwordBadge(equipped: boolean): void {
+    this.swordBadgeBg.clear();
+    if (equipped) {
+      this.swordBadgeBg
+        .roundRect(-42, -14, 84, 28, 14)
+        .fill({ color: 0x0c4a6e, alpha: 0.94 })
+        .stroke({ color: 0xfacc15, width: 2 });
+      this.swordBadgeIcon.alpha = 1;
+      this.swordBadgeText.text = 'SWORD';
+      this.swordBadgeText.style.fill = 0xfef08a;
+    } else {
+      this.swordBadgeBg
+        .roundRect(-42, -14, 84, 28, 14)
+        .fill({ color: 0x1e293b, alpha: 0.45 })
+        .stroke({ color: 0x475569, width: 1.2, alpha: 0.55 });
+      this.swordBadgeIcon.alpha = 0.26;
+      this.swordBadgeText.text = 'NONE';
+      this.swordBadgeText.style.fill = 0x64748b;
+    }
   }
 
   private updateMikanBuffBar(remainingSec: number): void {

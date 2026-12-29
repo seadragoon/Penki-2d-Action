@@ -14,12 +14,22 @@ import {
 } from '../../engine/physics/Combat';
 import { ParticleSystem } from '../../engine/vfx/ParticleSystem';
 import { getBgmIdForTheme } from '../audio/gameSounds';
-import { PLAYER_CONFIG, SCORE_CONFIG } from '../config/constants';
+import { GIMMICK_CONFIG, PLAYER_CONFIG, SCORE_CONFIG } from '../config/constants';
 import type { Enemy } from '../entities/Enemy';
 import { createEnemy } from '../entities/EnemyTypes';
-import { Checkpoint, MovingPlatform, SpikeHazard } from '../entities/Gimmicks';
+import {
+  Checkpoint,
+  MovingPlatform,
+  SpikeHazard,
+  TreasureChest,
+} from '../entities/Gimmicks';
 import { Player } from '../entities/Player';
-import { createStageItem, type BaseStageItem } from '../entities/StageItem';
+import {
+  createStageItem,
+  DroppedSword,
+  type BaseStageItem,
+} from '../entities/StageItem';
+import { SwordShockwave } from '../entities/SwordShockwave';
 import { isOneWayPlatform, type StageData } from '../level/StageTypes';
 import { STAGES } from '../level/stages';
 import { StageView } from '../level/StageView';
@@ -77,7 +87,11 @@ export class GameScene extends Scene {
   private spikeHazardRects: Rect[] = [];
   private movingPlatforms: MovingPlatform[] = [];
   private checkpoints: Checkpoint[] = [];
+  private chests: TreasureChest[] = [];
   private items: BaseStageItem[] = [];
+  private droppedSwords: DroppedSword[] = [];
+  private shockwaves: SwordShockwave[] = [];
+  private shockwaveCounter = 0;
   private enemies: Enemy[] = [];
   private readonly enemyById = new Map<string, Enemy>();
 
@@ -292,11 +306,15 @@ export class GameScene extends Scene {
     // 1. 動く足場の移動と、上に乗っているプレイヤー／敵のライド追従
     this.updateMovingPlatformsAndCarry(dt);
 
-    // 2. プレイヤー物理・ステート・攻撃更新＋アクション変化に伴う砂埃・SE発火
+    // 1b. 宝箱マス上でジャンプボタンが押された場合は開封してジャンプ入力を消費する
+    this.handleChestInteractions();
+
+    // 2. プレイヤー物理・ステート・攻撃更新＋アクション変化に伴う砂埃・SE・溜め衝撃波発火
     const wasGrounded = this.player.grounded;
     const prevVy = this.player.vy;
     const wasAttacking = this.player.isAttacking;
     const prevAirJumpCount = this.player.currentAirJumpCount;
+    const wasChargeReady = this.player.isSwordChargeReady;
 
     this.player.fixedUpdate(
       dt,
@@ -311,7 +329,10 @@ export class GameScene extends Scene {
       prevVy,
       wasAttacking,
       prevAirJumpCount,
+      wasChargeReady,
     );
+    this.spawnPendingShockwave();
+    this.updateShockwaves(dt);
 
     // 3. 敵キャラクター群の移動・AI更新
     this.updateEnemies(dt);
@@ -321,6 +342,10 @@ export class GameScene extends Scene {
 
     // 5. 踏みつけ＆ Hitbox / Hurtbox（攻撃・敵接触・トゲ）の戦闘衝突解決
     this.resolveStageCombat();
+
+    // 5b. 被弾によって手から離れた剣のドロップ生成と、フィールド上のドロップ剣の更新・再装備判定
+    this.spawnPendingDroppedSword();
+    this.updateDroppedSwords(dt);
 
     // 6. パーティクル・HUD 表示の同期
     this.particles.update(dt);
@@ -426,9 +451,14 @@ export class GameScene extends Scene {
     prevVy: number,
     wasAttacking: boolean,
     prevAirJumpCount: number,
+    wasChargeReady: boolean,
   ): void {
     const footX = this.player.centerX;
     const footY = this.player.y + this.player.height;
+
+    if (!wasChargeReady && this.player.isSwordChargeReady) {
+      this.game.sound?.playSe('sword-charge-ready');
+    }
 
     if (this.player.currentAirJumpCount > prevAirJumpCount) {
       // みかんパワー中の空中再ジャンプ：シトラスリング＆お星さま＋少し高めのジャンプSE
@@ -454,8 +484,166 @@ export class GameScene extends Scene {
     }
 
     if (!wasAttacking && this.player.isAttacking) {
-      this.game.sound?.playSe('attack');
+      this.game.sound?.playSe(
+        this.player.isUsingSwordAttack ? 'sword-attack' : 'attack',
+      );
     }
+  }
+
+  /**
+   * 宝箱との重なりガイド表示更新と、マス上でのジャンプボタン開封処理を行う。
+   */
+  private handleChestInteractions(): void {
+    if (this.chests.length === 0 || this.player.hp <= 0) return;
+
+    const { input } = this.game;
+    const playerBox = this.player.bounds;
+    const isOneWayDropInput =
+      this.player.grounded && this.player.groundedOnOneWay && input.isDown('down');
+    let jumpConsumed = false;
+
+    for (const chest of this.chests) {
+      const overlapping = !chest.isOpened && intersectsAABB(playerBox, chest.bounds);
+      chest.setPlayerNearby(overlapping);
+
+      if (
+        overlapping &&
+        !jumpConsumed &&
+        !isOneWayDropInput &&
+        input.isJustPressed('jump')
+      ) {
+        const acquired = chest.open();
+        if (acquired) {
+          input.consumeJustPressed('jump');
+          jumpConsumed = true;
+          this.applyChestReward(chest, acquired);
+        }
+      }
+    }
+  }
+
+  /** 宝箱から獲得したアイテムの効果・スコア・演出を適用する */
+  private applyChestReward(
+    chest: TreasureChest,
+    kind: 'sword' | 'mikan' | 'cake',
+  ): void {
+    const cx = chest.bounds.x + chest.bounds.width * 0.5;
+    const cy = chest.bounds.y;
+    this.addScore(SCORE_CONFIG.chestOpenBonus);
+    this.game.sound?.playSe('chest-open');
+
+    if (kind === 'sword') {
+      this.player.equipSword();
+      emitCelebrationSparkles(this.particles, cx, cy, 'sword');
+      this.game.sound?.playSe('sword-equip');
+      return;
+    }
+
+    if (kind === 'mikan') {
+      this.player.activateMikanPower();
+      emitCelebrationSparkles(this.particles, cx, cy, 'mikan');
+      this.game.sound?.playSe('powerup');
+      return;
+    }
+
+    // ケーキの場合：HPが減っていれば即回復し、満タン時は無駄にならないよう宝箱の上にケーキを出現させる
+    emitCelebrationSparkles(this.particles, cx, cy, 'heal');
+    if (!this.player.isFullHp) {
+      this.player.heal(GIMMICK_CONFIG.cake.healAmount);
+      this.game.sound?.playSe('heal');
+    } else {
+      const spawnedCake = createStageItem(
+        `${chest.id}-spawned-cake`,
+        {
+          kind: 'cake',
+          x: Math.round(cx - GIMMICK_CONFIG.cake.width * 0.5),
+          y: chest.bounds.y - GIMMICK_CONFIG.cake.height - 8,
+        },
+      );
+      this.items.push(spawnedCake);
+      this.itemLayer.addChild(spawnedCake.container);
+    }
+  }
+
+  /** プレイヤー被弾時に剣を落としていた場合、放物線で飛ぶ DroppedSword を生成する */
+  private spawnPendingDroppedSword(): void {
+    const dropEvent = this.player.consumePendingSwordDrop();
+    if (!dropEvent || this.player.hp <= 0) return;
+
+    const dropped = new DroppedSword(dropEvent);
+    this.droppedSwords.push(dropped);
+    this.itemLayer.addChild(dropped.container);
+    this.game.sound?.playSe('sword-drop');
+  }
+
+  /** 飛ばされた剣の物理・点滅更新と、3秒以内の接触による再装備を処理する */
+  private updateDroppedSwords(dt: number): void {
+    if (this.droppedSwords.length === 0) return;
+
+    let writeIdx = 0;
+    for (let i = 0; i < this.droppedSwords.length; i++) {
+      const sword = this.droppedSwords[i]!;
+      sword.fixedUpdate(
+        dt,
+        this.activeSolidPlatforms,
+        this.activeOneWayPlatforms,
+        this.currentStage.width,
+      );
+
+      if (sword.tryReequipBy(this.player)) {
+        emitCelebrationSparkles(
+          this.particles,
+          this.player.centerX,
+          this.player.centerY,
+          'sword',
+        );
+        this.game.sound?.playSe('sword-equip');
+      }
+
+      if (sword.isFinished) {
+        this.itemLayer.removeChild(sword.container);
+        sword.container.destroy({ children: true });
+      } else {
+        this.droppedSwords[writeIdx++] = sword;
+      }
+    }
+    this.droppedSwords.length = writeIdx;
+  }
+
+  /** 溜め攻撃解放時に前方へ飛ぶ剣の衝撃波を生成する */
+  private spawnPendingShockwave(): void {
+    const ev = this.player.consumePendingShockwave();
+    if (!ev || this.player.hp <= 0) return;
+
+    this.shockwaveCounter++;
+    const wave = new SwordShockwave({
+      id: `${this.currentStage.id}-wave-${this.shockwaveCounter}`,
+      x: ev.x,
+      y: ev.y,
+      direction: ev.direction,
+    });
+    this.shockwaves.push(wave);
+    this.itemLayer.addChild(wave.container);
+    this.game.sound?.playSe('sword-shockwave');
+    this.camera.shake(2.5, 0.09);
+  }
+
+  /** 飛行中の剣衝撃波の移動と寿命・壁衝突消滅を更新する */
+  private updateShockwaves(dt: number): void {
+    if (this.shockwaves.length === 0) return;
+
+    let writeIdx = 0;
+    for (let i = 0; i < this.shockwaves.length; i++) {
+      const wave = this.shockwaves[i]!;
+      wave.fixedUpdate(dt, this.activeSolidPlatforms, this.currentStage.width);
+      if (!wave.isAlive) {
+        this.itemLayer.removeChild(wave.container);
+        wave.container.destroy({ children: true });
+      } else {
+        this.shockwaves[writeIdx++] = wave;
+      }
+    }
+    this.shockwaves.length = writeIdx;
   }
 
   /** 動く足場を更新し、乗っているエンティティを追従移動させた上で有効コライダー配列を再構築する */
@@ -533,6 +721,10 @@ export class GameScene extends Scene {
       }
     }
 
+    for (const chest of this.chests) {
+      chest.fixedUpdate(dt);
+    }
+
     for (const item of this.items) {
       item.fixedUpdate(dt);
       if (item.tryCollectBy(this.player)) {
@@ -545,6 +737,15 @@ export class GameScene extends Scene {
             'mikan',
           );
           this.game.sound?.playSe('powerup');
+        } else if (item.kind === 'sword') {
+          this.addScore(SCORE_CONFIG.swordCollect);
+          emitCelebrationSparkles(
+            this.particles,
+            this.player.centerX,
+            this.player.centerY,
+            'sword',
+          );
+          this.game.sound?.playSe('sword-equip');
         } else {
           this.addScore(SCORE_CONFIG.cakeCollect);
           emitCelebrationSparkles(
@@ -610,8 +811,11 @@ export class GameScene extends Scene {
     // 1. 落下中の踏みつけ攻撃を接触ダメージより先に判定・解決する
     this.resolveStompAttacks();
 
-    // 2. 羽スイング攻撃および敵接触・トゲダメージの Hitbox / Hurtbox 解決
-    const playerHits = this.player.getActiveHitboxes();
+    // 2. 羽スイング・剣スラッシュ・前方衝撃波および敵接触・トゲダメージの Hitbox / Hurtbox 解決
+    const shockwaveHits = this.shockwaves
+      .filter((w) => w.isAlive)
+      .map((w) => w.hitbox);
+    const playerHits = [...this.player.getActiveHitboxes(), ...shockwaveHits];
     if (playerHits.length === 0 && this.stageHitboxes.length === 0) {
       return;
     }
@@ -717,7 +921,11 @@ export class GameScene extends Scene {
   }
 
   /** 指定インデックスのステージを構築・リセットする */
-  private loadStage(index: number, resetStageStats: boolean): void {
+  private loadStage(
+    index: number,
+    resetStageStats: boolean,
+    preserveEquipment = false,
+  ): void {
     const safeIndex = ((index % STAGES.length) + STAGES.length) % STAGES.length;
     const stageData = STAGES[safeIndex];
     if (!stageData) return;
@@ -795,7 +1003,7 @@ export class GameScene extends Scene {
       minX: 0,
       maxX: this.currentStage.width,
     });
-    this.respawnPlayer();
+    this.respawnPlayer(!preserveEquipment);
   }
 
   private clearStageEntities(): void {
@@ -811,10 +1019,16 @@ export class GameScene extends Scene {
       this.gimmickLayer.removeChild(cp.container);
       cp.container.destroy({ children: true });
     }
+    for (const chest of this.chests) {
+      this.gimmickLayer.removeChild(chest.container);
+      chest.container.destroy({ children: true });
+    }
     for (const item of this.items) {
       this.itemLayer.removeChild(item.container);
       item.container.destroy({ children: true });
     }
+    this.clearDroppedSwords();
+    this.clearShockwaves();
     for (const enemy of this.enemies) {
       this.enemyLayer.removeChild(enemy.container);
       enemy.container.destroy({ children: true });
@@ -824,6 +1038,7 @@ export class GameScene extends Scene {
     this.spikeHazardRects = [];
     this.movingPlatforms = [];
     this.checkpoints = [];
+    this.chests = [];
     this.items = [];
     this.enemies = [];
     this.enemyById.clear();
@@ -854,6 +1069,16 @@ export class GameScene extends Scene {
       this.gimmickLayer.addChild(cp.container);
     }
 
+    const chestSpawns = this.currentStage.chests ?? [];
+    for (let i = 0; i < chestSpawns.length; i++) {
+      const chest = new TreasureChest(
+        `${this.currentStage.id}-chest-${i + 1}`,
+        chestSpawns[i]!,
+      );
+      this.chests.push(chest);
+      this.gimmickLayer.addChild(chest.container);
+    }
+
     const itemSpawns = this.currentStage.items ?? [];
     for (let i = 0; i < itemSpawns.length; i++) {
       const spawnData = itemSpawns[i]!;
@@ -879,12 +1104,38 @@ export class GameScene extends Scene {
     this.syncStageCombatBoxes();
   }
 
-  private respawnPlayer(): void {
+  private clearDroppedSwords(): void {
+    for (const sword of this.droppedSwords) {
+      this.itemLayer.removeChild(sword.container);
+      sword.container.destroy({ children: true });
+    }
+    this.droppedSwords = [];
+  }
+
+  private clearShockwaves(): void {
+    for (const wave of this.shockwaves) {
+      this.itemLayer.removeChild(wave.container);
+      wave.container.destroy({ children: true });
+    }
+    this.shockwaves = [];
+  }
+
+  private respawnPlayer(resetEquipment = true): void {
     this.hitstopTimer = 0;
     this.particles.clear();
-    this.player.spawnAt(this.activeRespawnPos.x, this.activeRespawnPos.y, true);
+    this.clearDroppedSwords();
+    this.clearShockwaves();
+    this.player.spawnAt(
+      this.activeRespawnPos.x,
+      this.activeRespawnPos.y,
+      true,
+      resetEquipment,
+    );
     for (const mp of this.movingPlatforms) {
       mp.reset();
+    }
+    for (const chest of this.chests) {
+      chest.reset();
     }
     for (const item of this.items) {
       item.reset();
@@ -1043,7 +1294,8 @@ export class GameScene extends Scene {
       this.goToResultScene();
       return;
     }
-    this.loadStage(nextIndex, true);
+    // 次ステージへ進む際は装備中の剣をそのまま引き継ぐ
+    this.loadStage(nextIndex, true, true);
   }
 
   private goToResultScene(): void {
@@ -1093,6 +1345,7 @@ export class GameScene extends Scene {
         checkpoints: checkpointMarkers,
         hasReachedCheckpoint: this.hasReachedCheckpoint,
         isTouchDevice: this.game.touch.isTouchDevice,
+        hasSword: this.player.hasSword,
         mikanPowerRemaining: this.player.mikanPowerRemaining,
         debugStateLabel,
       },
@@ -1159,15 +1412,37 @@ export class GameScene extends Scene {
           alpha: 0.85,
         });
     }
+    for (const chest of this.chests) {
+      this.debugOverlay
+        .rect(chest.bounds.x, chest.bounds.y, chest.bounds.width, chest.bounds.height)
+        .stroke({
+          color: chest.isOpened ? 0x64748b : 0xfacc15,
+          width: 1.8,
+          alpha: 0.9,
+        });
+    }
     for (const item of this.items) {
       if (!item.isActive) continue;
       this.debugOverlay
         .rect(item.bounds.x, item.bounds.y, item.bounds.width, item.bounds.height)
         .stroke({ color: 0xfacc15, width: 1.8, alpha: 0.9 });
     }
+    for (const sword of this.droppedSwords) {
+      if (!sword.isAlive) continue;
+      this.debugOverlay
+        .rect(sword.bounds.x, sword.bounds.y, sword.bounds.width, sword.bounds.height)
+        .stroke({ color: 0x38bdf8, width: 1.8, alpha: 0.9 });
+    }
 
-    // 6. アクティブな攻撃判定・トゲ Hitbox 群（ピンク・マゼンタ）
-    const activeAttacks = [...this.player.getActiveHitboxes(), ...this.stageHitboxes];
+    // 6. アクティブな攻撃判定・衝撃波・トゲ Hitbox 群（ピンク・マゼンタ）
+    const activeShockwaveHits = this.shockwaves
+      .filter((w) => w.isAlive)
+      .map((w) => w.hitbox);
+    const activeAttacks = [
+      ...this.player.getActiveHitboxes(),
+      ...activeShockwaveHits,
+      ...this.stageHitboxes,
+    ];
     for (const atk of activeAttacks) {
       this.debugOverlay
         .rect(atk.rect.x, atk.rect.y, atk.rect.width, atk.rect.height)

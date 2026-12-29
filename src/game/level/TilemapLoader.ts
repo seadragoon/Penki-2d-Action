@@ -5,6 +5,7 @@ import type {
   CheckpointSpawnData,
   MovingPlatformSpawnData,
   SpikeSpawnData,
+  TreasureChestSpawnData,
 } from '../entities/Gimmicks';
 import type { StageItemKind, StageItemSpawnData } from '../entities/StageItem';
 import type {
@@ -49,6 +50,8 @@ const THEME_DEFAULT_SKY_COLOR: Record<StageThemeId, number> = {
  * - `M` : チェックポイント旗 (`checkpoint`)
  * - `K` : 回復アイテム・ケーキ (`cake`)
  * - `O` : パワーアップアイテム・みかん (`mikan`)
+ * - `S` : 装備アイテム・剣 (`sword`)
+ * - `T` : 宝箱（ジャンプボタンで開封、既定の中身は剣 `sword`）
  *
  * デフォルト数値タイルID（Tiled Map Editor 等の数値レイヤー互換）:
  * - `0` : 空白
@@ -89,6 +92,7 @@ export interface TilemapStageJson {
   spikes?: readonly SpikeSpawnData[];
   movingPlatforms?: readonly MovingPlatformSpawnData[];
   checkpoints?: readonly CheckpointSpawnData[];
+  chests?: readonly TreasureChestSpawnData[];
   items?: readonly StageItemSpawnData[];
 }
 
@@ -101,6 +105,7 @@ export type TileCellSemantics =
   | { type: 'spike' }
   | { type: 'movingPlatform'; axis: 'horizontal' | 'vertical' }
   | { type: 'checkpoint' }
+  | { type: 'chest'; contents: StageItemKind }
   | { type: 'item'; kind: StageItemKind }
   | { type: 'marker'; symbol: string };
 
@@ -122,6 +127,8 @@ const DEFAULT_CHAR_LEGEND: Record<string, TileCellSemantics> = {
   M: { type: 'checkpoint' },
   K: { type: 'item', kind: 'cake' },
   O: { type: 'item', kind: 'mikan' },
+  S: { type: 'item', kind: 'sword' },
+  T: { type: 'chest', contents: 'sword' },
 };
 
 const DEFAULT_NUMBER_LEGEND: Record<number, TileCellSemantics> = {
@@ -172,6 +179,7 @@ export function parseTilemapStage(raw: TilemapStageJson): StageData {
   const enemies: EnemySpawnData[] = [];
   const movingPlatforms: MovingPlatformSpawnData[] = [];
   const checkpoints: CheckpointSpawnData[] = [];
+  const chests: TreasureChestSpawnData[] = [];
   const items: StageItemSpawnData[] = [];
 
   // 1. スポーン・ゴール・敵・ギミック・アイテム・拡張マーカーの抽出
@@ -204,9 +212,23 @@ export function parseTilemapStage(raw: TilemapStageJson): StageData {
           width: cpW,
           height: cpH,
         });
+      } else if (cell.type === 'chest') {
+        const chW = GIMMICK_CONFIG.chest.width;
+        const chH = GIMMICK_CONFIG.chest.height;
+        chests.push({
+          x: Math.round(c * tileSize + (tileSize - chW) * 0.5),
+          y: (r + 1) * tileSize - chH,
+          contents: cell.contents,
+          width: chW,
+          height: chH,
+        });
       } else if (cell.type === 'item') {
         const itemCfg =
-          cell.kind === 'mikan' ? GIMMICK_CONFIG.mikan : GIMMICK_CONFIG.cake;
+          cell.kind === 'mikan'
+            ? GIMMICK_CONFIG.mikan
+            : cell.kind === 'sword'
+              ? GIMMICK_CONFIG.sword
+              : GIMMICK_CONFIG.cake;
         items.push({
           kind: cell.kind,
           x: Math.round(c * tileSize + (tileSize - itemCfg.width) * 0.5),
@@ -238,6 +260,9 @@ export function parseTilemapStage(raw: TilemapStageJson): StageData {
   if (raw.checkpoints) {
     for (const cp of raw.checkpoints) checkpoints.push({ ...cp });
   }
+  if (raw.chests) {
+    for (const ch of raw.chests) chests.push({ ...ch });
+  }
   if (raw.items) {
     for (const it of raw.items) items.push({ ...it });
   }
@@ -267,6 +292,7 @@ export function parseTilemapStage(raw: TilemapStageJson): StageData {
     spikes,
     movingPlatforms,
     checkpoints,
+    chests,
     items,
     markers,
   };

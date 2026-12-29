@@ -102,6 +102,8 @@ describe('UI / HUD レイヤー（GameHud / PauseModal / GameOverModal）', () =
         checkpoints: [{ ratio: 0.5, activated: true }],
         hasReachedCheckpoint: true,
         isTouchDevice: true,
+        hasSword: true,
+        mikanPowerRemaining: 5.4,
       },
       1 / 60,
     );

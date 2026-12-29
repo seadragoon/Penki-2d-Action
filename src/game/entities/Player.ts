@@ -92,9 +92,11 @@ export class Player {
   private airJumpCount = 0;
   private worldBounds: PlayerWorldBounds | null = null;
 
-  /** 攻撃アクション管理（通常攻撃＋将来の特殊攻撃スロット拡張用） */
+  /** 攻撃アクション管理（通常攻撃／剣スラッシュ＋将来の特殊攻撃スロット拡張用） */
   private readonly unlockedSpecialSlots = new Set<Exclude<AttackSlotId, 'normal'>>();
+  private swordEquipped = false;
   private activeAttackSlot: AttackSlotId | null = null;
+  private activeAttackIsSword = false;
   private attackFacing: 1 | -1 = 1;
   private attackElapsed = 0;
   private attackStartupDuration = 0;
@@ -102,6 +104,10 @@ export class Player {
   private attackCooldownTimer = 0;
   private currentAttackHitbox: Hitbox | null = null;
   private attackInstanceCounter = 0;
+  private swordCharging = false;
+  private swordChargeTimer = 0;
+  private pendingSwordDrop: { x: number; y: number; launchDir: -1 | 1 } | null = null;
+  private pendingShockwave: { x: number; y: number; direction: 1 | -1 } | null = null;
 
   private visual: ICharacterVisual;
 
@@ -150,6 +156,74 @@ export class Player {
     return this.airJumpCount;
   }
 
+  /** 現在「剣」を装備しているか */
+  public get hasSword(): boolean {
+    return this.swordEquipped;
+  }
+
+  /** 現在実行中の攻撃が剣スラッシュ攻撃か */
+  public get isUsingSwordAttack(): boolean {
+    return this.activeAttackSlot === 'normal' && this.activeAttackIsSword;
+  }
+
+  /** 剣の溜め進行度 (0.0 ~ 1.0、1.0 で衝撃波発射準備完了) */
+  public get swordChargeProgress(): number {
+    if (
+      !this.swordCharging ||
+      !this.swordEquipped ||
+      this.swordChargeTimer < PLAYER_CONFIG.swordChargeVisualStart
+    ) {
+      return 0;
+    }
+    const span = Math.max(
+      0.01,
+      PLAYER_CONFIG.swordChargeDuration - PLAYER_CONFIG.swordChargeVisualStart,
+    );
+    return Math.min(
+      1,
+      (this.swordChargeTimer - PLAYER_CONFIG.swordChargeVisualStart) / span,
+    );
+  }
+
+  /** 剣の溜めが完了しており、攻撃ボタンを離せば衝撃波を発射できる状態か */
+  public get isSwordChargeReady(): boolean {
+    return (
+      this.swordCharging &&
+      this.swordEquipped &&
+      this.swordChargeTimer >= PLAYER_CONFIG.swordChargeDuration
+    );
+  }
+
+  /** 溜め攻撃解放時に生成された前方衝撃波の発射イベントを1回取り出す */
+  public consumePendingShockwave(): {
+    x: number;
+    y: number;
+    direction: 1 | -1;
+  } | null {
+    const ev = this.pendingShockwave;
+    this.pendingShockwave = null;
+    return ev;
+  }
+
+  /** 剣を装備する（通常攻撃が2倍リーチの剣スラッシュへ変化） */
+  public equipSword(): void {
+    if (this.hp <= 0) return;
+    this.swordEquipped = true;
+  }
+
+  /** 剣の装備を解除する */
+  public unequipSword(): void {
+    this.swordEquipped = false;
+    this.resetSwordCharge();
+  }
+
+  /** 被弾によって手から弾き飛ばされた剣のドロップ発生イベントを1回取り出す */
+  public consumePendingSwordDrop(): { x: number; y: number; launchDir: -1 | 1 } | null {
+    const ev = this.pendingSwordDrop;
+    this.pendingSwordDrop = null;
+    return ev;
+  }
+
   /** HPが最大値（満タン）か */
   public get isFullHp(): boolean {
     return this.hp >= this.maxHp;
@@ -191,8 +265,9 @@ export class Player {
   /**
    * 指定座標（AABB左上）へ配置し、速度・タイマー・状態・戦闘状態をリセットする。
    * resetHp = true（既定）の場合は HP も最大値へ回復する。
+   * resetEquipment = true（既定は resetHp と同値）の場合は装備中の剣も初期解除する。
    */
-  public spawnAt(x: number, y: number, resetHp = true): void {
+  public spawnAt(x: number, y: number, resetHp = true, resetEquipment = resetHp): void {
     this.x = x;
     this.y = y;
     this.vx = 0;
@@ -206,6 +281,12 @@ export class Player {
     if (resetHp) {
       this.hp = this.maxHp;
     }
+    if (resetEquipment) {
+      this.swordEquipped = false;
+    }
+    this.pendingSwordDrop = null;
+    this.pendingShockwave = null;
+    this.resetSwordCharge();
 
     this.coyoteTimer = 0;
     this.jumpBufferTimer = 0;
@@ -218,6 +299,7 @@ export class Player {
     this.airJumpCount = 0;
     this.attackCooldownTimer = 0;
     this.cancelAttack();
+    this.resetSwordCharge();
 
     this.fsm.changeState('fall', true);
     this.syncContainerPosition();
@@ -321,6 +403,9 @@ export class Player {
         invincible: this.invincibleTimer > 0 && !this.hasMikanPower,
         invincibleTimer: this.invincibleTimer,
         powerUpRemaining: this.mikanPowerTimer,
+        hasSword: this.swordEquipped,
+        attackIsSword: this.activeAttackIsSword,
+        swordChargeProgress: this.swordChargeProgress,
       },
       0,
     );
@@ -396,13 +481,24 @@ export class Player {
       }
 
       if (input.isJustPressed('attack')) {
-        this.tryStartAttack('normal');
+        if (this.swordEquipped) {
+          // 剣装備時は溜め始めに素振りが出ないよう、押下で溜め開始→離した瞬間に通常斬撃または衝撃波を発動する
+          if (this.attackCooldownTimer <= 0 && this.activeAttackSlot === null) {
+            this.swordCharging = true;
+            this.swordChargeTimer = 0;
+          }
+        } else {
+          this.tryStartAttack('normal');
+        }
       } else if (input.isJustPressed('special1')) {
         this.tryStartAttack('special1');
       } else if (input.isJustPressed('special2')) {
         this.tryStartAttack('special2');
       }
     }
+
+    // 3b. 剣の溜め長押し蓄積とボタン解放時の前方衝撃波発射
+    this.updateSwordCharge(dt, input);
 
     // 4. 現在のステート（Idle / Run / Jump / Fall / Hurt）に応じた更新
     this.fsm.update(dt);
@@ -453,6 +549,9 @@ export class Player {
         invincible: this.invincibleTimer > 0 && !this.hasMikanPower,
         invincibleTimer: this.invincibleTimer,
         powerUpRemaining: this.mikanPowerTimer,
+        hasSword: this.swordEquipped,
+        attackIsSword: this.activeAttackIsSword,
+        swordChargeProgress: this.swordChargeProgress,
       },
       dt,
     );
@@ -461,7 +560,7 @@ export class Player {
 
   /**
    * 指定スロットの攻撃を開始する。
-   * 現在は 'normal'（通常攻撃：羽スイング）を実装し、特殊攻撃2種は将来の拡張フックを備える。
+   * 'normal' スロットは、未装備時は羽スイング、剣装備時はリーチ2倍の剣スラッシュに変化する。
    */
   public tryStartAttack(slot: AttackSlotId = 'normal'): boolean {
     if (this.isHurtStunned || this.hp <= 0) return false;
@@ -469,23 +568,43 @@ export class Player {
     if (this.attackCooldownTimer > 0 || this.activeAttackSlot !== null) return false;
 
     if (slot === 'normal') {
+      const useSword = this.swordEquipped;
       this.activeAttackSlot = 'normal';
+      this.activeAttackIsSword = useSword;
       this.attackFacing = this.facing;
       this.attackElapsed = 0;
-      this.attackStartupDuration = PLAYER_CONFIG.wingSwingStartup;
-      this.attackActiveDuration = PLAYER_CONFIG.wingSwingActive;
-      this.attackCooldownTimer = PLAYER_CONFIG.wingSwingCooldown;
 
-      this.attackInstanceCounter++;
-      this.currentAttackHitbox = createHitbox({
-        instanceId: `wing-swing-${this.attackInstanceCounter}`,
-        skillId: 'wing-swing',
-        faction: 'player',
-        rect: this.computeWingSwingRect(),
-        damage: PLAYER_CONFIG.wingSwingDamage,
-        knockbackDirX: this.attackFacing,
-        oncePerSwing: true,
-      });
+      if (useSword) {
+        this.attackStartupDuration = PLAYER_CONFIG.swordSlashStartup;
+        this.attackActiveDuration = PLAYER_CONFIG.swordSlashActive;
+        this.attackCooldownTimer = PLAYER_CONFIG.swordSlashCooldown;
+
+        this.attackInstanceCounter++;
+        this.currentAttackHitbox = createHitbox({
+          instanceId: `sword-slash-${this.attackInstanceCounter}`,
+          skillId: 'sword-slash',
+          faction: 'player',
+          rect: this.computeNormalAttackRect(true),
+          damage: PLAYER_CONFIG.swordSlashDamage,
+          knockbackDirX: this.attackFacing,
+          oncePerSwing: true,
+        });
+      } else {
+        this.attackStartupDuration = PLAYER_CONFIG.wingSwingStartup;
+        this.attackActiveDuration = PLAYER_CONFIG.wingSwingActive;
+        this.attackCooldownTimer = PLAYER_CONFIG.wingSwingCooldown;
+
+        this.attackInstanceCounter++;
+        this.currentAttackHitbox = createHitbox({
+          instanceId: `wing-swing-${this.attackInstanceCounter}`,
+          skillId: 'wing-swing',
+          faction: 'player',
+          rect: this.computeNormalAttackRect(false),
+          damage: PLAYER_CONFIG.wingSwingDamage,
+          knockbackDirX: this.attackFacing,
+          oncePerSwing: true,
+        });
+      }
       return true;
     }
 
@@ -495,18 +614,33 @@ export class Player {
 
   /**
    * 敵やギミックからダメージを受け、ノックバックと無敵時間を発生させる。
-   * 無敵時間中などで無効化された場合は false を返す。
+   * 剣を装備していた場合は手から外れ、ノックバックと逆方向（前方または後方）へ弾き飛ばすイベントを記録する。
    */
   public takeDamage(amount: number, knockbackDir: -1 | 1): boolean {
     if (amount <= 0 || this.isInvincible || this.hp <= 0) {
       return false;
     }
 
+    const hadSword = this.swordEquipped;
     this.hp = Math.max(0, this.hp - amount);
     this.invincibleTimer = PLAYER_CONFIG.invincibleDuration;
     this.hurtStunTimer = PLAYER_CONFIG.hurtStunDuration;
 
+    if (hadSword) {
+      this.swordEquipped = false;
+      const dropW = GIMMICK_CONFIG.droppedSword.width;
+      const dropH = GIMMICK_CONFIG.droppedSword.height;
+      // プレイヤーが吹き飛ぶ方向と逆側（前方被弾なら前方、後方被弾なら後方）へ剣がぴょーんと飛ぶ
+      const launchDir: -1 | 1 = knockbackDir === 1 ? -1 : 1;
+      this.pendingSwordDrop = {
+        x: this.centerX - dropW * 0.5,
+        y: this.y + Math.max(0, (this.height - dropH) * 0.35),
+        launchDir,
+      };
+    }
+
     this.cancelAttack();
+    this.resetSwordCharge();
     this.coyoteTimer = 0;
     this.jumpBufferTimer = 0;
 
@@ -638,22 +772,70 @@ export class Player {
     }
 
     if (this.currentAttackHitbox) {
-      this.currentAttackHitbox.rect = this.computeWingSwingRect();
+      this.currentAttackHitbox.rect = this.computeNormalAttackRect(
+        this.activeAttackIsSword,
+      );
     }
   }
 
   private cancelAttack(): void {
     this.activeAttackSlot = null;
+    this.activeAttackIsSword = false;
     this.attackElapsed = 0;
     this.currentAttackHitbox = null;
   }
 
-  /** プレイヤーの現在位置と攻撃向きから羽スイングの Hitbox 矩形を算出する */
-  private computeWingSwingRect(): Rect {
-    const hitW = PLAYER_CONFIG.wingSwingWidth;
-    const hitH = PLAYER_CONFIG.wingSwingHeight;
-    const offsetX = PLAYER_CONFIG.wingSwingOffsetX;
-    const offsetY = PLAYER_CONFIG.wingSwingOffsetY;
+  private resetSwordCharge(): void {
+    this.swordCharging = false;
+    this.swordChargeTimer = 0;
+  }
+
+  /** 攻撃ボタン長押し中の剣チャージ進行と、ボタンを離した際の前方衝撃波発射を管理する */
+  private updateSwordCharge(dt: number, input: InputManager): void {
+    if (!this.swordCharging) return;
+
+    if (!this.swordEquipped || this.isHurtStunned || this.hp <= 0) {
+      this.resetSwordCharge();
+      return;
+    }
+
+    if (input.isDown('attack')) {
+      this.swordChargeTimer += dt;
+      return;
+    }
+
+    // 攻撃ボタンが離された瞬間：短押しなら通常の剣スラッシュのみ、溜め完了なら剣スラッシュ＋前方衝撃波を放つ
+    const wasReady = this.swordChargeTimer >= PLAYER_CONFIG.swordChargeDuration;
+    this.resetSwordCharge();
+
+    this.tryStartAttack('normal');
+
+    if (wasReady) {
+      const waveW = PLAYER_CONFIG.swordShockwaveWidth;
+      const waveH = PLAYER_CONFIG.swordShockwaveHeight;
+      const dir = this.facing;
+      const spawnX =
+        dir === 1 ? this.x + this.width - 4 : this.x + 4 - waveW;
+      const spawnY = this.y + Math.round((this.height - waveH) * 0.5);
+
+      this.pendingShockwave = {
+        x: spawnX,
+        y: spawnY,
+        direction: dir,
+      };
+    }
+  }
+
+  /** プレイヤーの現在位置と攻撃向きから羽スイング（または2倍範囲の剣スラッシュ）の Hitbox 矩形を算出する */
+  private computeNormalAttackRect(isSword: boolean): Rect {
+    const hitW = isSword ? PLAYER_CONFIG.swordSlashWidth : PLAYER_CONFIG.wingSwingWidth;
+    const hitH = isSword ? PLAYER_CONFIG.swordSlashHeight : PLAYER_CONFIG.wingSwingHeight;
+    const offsetX = isSword
+      ? PLAYER_CONFIG.swordSlashOffsetX
+      : PLAYER_CONFIG.wingSwingOffsetX;
+    const offsetY = isSword
+      ? PLAYER_CONFIG.swordSlashOffsetY
+      : PLAYER_CONFIG.wingSwingOffsetY;
 
     const hitX =
       this.attackFacing === 1

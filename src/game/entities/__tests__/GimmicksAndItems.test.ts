@@ -1,12 +1,56 @@
 import { Container } from 'pixi.js';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { InputManager } from '../../../engine/input/InputManager';
 import { resolveCombatHits } from '../../../engine/physics/Combat';
 import { DEFAULT_KEY_BINDINGS, GIMMICK_CONFIG, PLAYER_CONFIG } from '../../config/constants';
-import { Checkpoint, MovingPlatform, SpikeHazard } from '../Gimmicks';
+import { Checkpoint, MovingPlatform, SpikeHazard, TreasureChest } from '../Gimmicks';
 import { Player } from '../Player';
 import type { ICharacterVisual } from '../PlayerVisual';
-import { CakeItem, MikanItem } from '../StageItem';
+import { CakeItem, DroppedSword, MikanItem, SwordItem } from '../StageItem';
+import { SwordShockwave } from '../SwordShockwave';
+
+beforeAll(() => {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(((
+    contextId: string,
+  ) => {
+    if (contextId === '2d') {
+      return {
+        font: '',
+        fillStyle: '',
+        strokeStyle: '',
+        lineWidth: 1,
+        lineJoin: 'miter',
+        miterLimit: 10,
+        textBaseline: 'alphabetic',
+        textAlign: 'left',
+        globalAlpha: 1,
+        save: () => {},
+        restore: () => {},
+        scale: () => {},
+        translate: () => {},
+        clearRect: () => {},
+        fillRect: () => {},
+        fillText: () => {},
+        strokeText: () => {},
+        getImageData: (_x: number, _y: number, w: number, h: number) => ({
+          data: new Uint8ClampedArray(Math.max(1, w * h * 4)),
+          width: w,
+          height: h,
+        }),
+        measureText: (text: string) => ({
+          width: text.length * 10,
+          actualBoundingBoxAscent: 12,
+          actualBoundingBoxDescent: 4,
+          actualBoundingBoxLeft: 0,
+          actualBoundingBoxRight: text.length * 10,
+          fontBoundingBoxAscent: 14,
+          fontBoundingBoxDescent: 4,
+        }),
+      };
+    }
+    return null;
+  }) as never);
+});
 
 class StubPlayerVisual implements ICharacterVisual {
   public readonly view = new Container();
@@ -288,5 +332,212 @@ describe('ステージギミック（SpikeHazard / MovingPlatform / Checkpoint�
       inp.endFrame();
     }
     expect(player.x).toBe(0);
+  });
+
+  it('TreasureChest: 未開封時は1回だけ開封して中身を返し、獲得アイテム演出が再生されて reset() で未開封に戻る', () => {
+    const chest = new TreasureChest('chest-1', {
+      x: 300,
+      y: 466,
+      contents: 'sword',
+    });
+
+    expect(chest.isOpened).toBe(false);
+    expect(chest.isRevealing).toBe(false);
+    chest.setPlayerNearby(true);
+    chest.fixedUpdate(DT);
+
+    // 開封すると中身 ('sword') が返り、獲得アイテムショーケース演出が始まる
+    expect(chest.open()).toBe('sword');
+    expect(chest.isOpened).toBe(true);
+    expect(chest.isRevealing).toBe(true);
+    // 開封済み宝箱は二重に開かない
+    expect(chest.open()).toBeNull();
+
+    // 演出時間を超えるとショーケース表示が完了する
+    const frames = Math.ceil(GIMMICK_CONFIG.chest.revealDuration / DT) + 2;
+    for (let i = 0; i < frames; i++) {
+      chest.fixedUpdate(DT);
+    }
+    expect(chest.isRevealing).toBe(false);
+
+    chest.reset();
+    expect(chest.isOpened).toBe(false);
+  });
+
+  it('SwordItem & DroppedSword: 剣装備で通常攻撃が2倍範囲になり、被弾で飛散→3秒以内なら再装備・放置で点滅消滅する', () => {
+    const { player, input: inp } = createTestPlayer();
+    const floor = { x: 0, y: 500, width: 1200, height: 80 };
+    player.spawnAt(300, 500 - player.height);
+    player.fixedUpdate(DT, inp, [floor]);
+    inp.endFrame();
+
+    expect(player.hasSword).toBe(false);
+
+    // 1. 剣アイテムを取得して装備
+    const swordItem = new SwordItem('sword-1', { kind: 'sword', x: 304, y: 470 });
+    expect(swordItem.tryCollectBy(player)).toBe(true);
+    expect(player.hasSword).toBe(true);
+
+    // 2. 剣装備時はボタンを押している間は攻撃が出ず（溜め待機）、ボタンを離した瞬間に sword-slash が出る
+    inp.setVirtualAction('attack', true);
+    player.fixedUpdate(DT, inp, [floor]);
+    inp.endFrame();
+    expect(player.isAttacking).toBe(false);
+    expect(player.getActiveHitboxes()).toHaveLength(0);
+
+    // 短押しで離すと通常の剣スラッシュが発動する
+    inp.setVirtualAction('attack', false);
+    for (let f = 0; f < 3; f++) {
+      player.fixedUpdate(DT, inp, [floor]);
+      inp.endFrame();
+    }
+
+    const activeHits = player.getActiveHitboxes();
+    expect(activeHits).toHaveLength(1);
+    const swordHit = activeHits[0]!;
+    expect(swordHit.skillId).toBe('sword-slash');
+    expect(swordHit.rect.width).toBe(PLAYER_CONFIG.swordSlashWidth);
+    expect(swordHit.rect.width).toBeGreaterThanOrEqual(PLAYER_CONFIG.wingSwingWidth * 2);
+    // 頭上（プレイヤー上端 y より上）はカバーしつつ、背面（player.x より後ろ）には出ないこと
+    expect(swordHit.rect.y).toBeLessThan(player.y - 30);
+    expect(swordHit.rect.x).toBeGreaterThanOrEqual(player.x);
+    expect(swordHit.rect.x).toBeLessThan(player.centerX);
+
+    // 3. 被弾すると剣が外れ、ノックバックと逆方向にぴょーんと飛び出すイベントが発生する
+    expect(player.takeDamage(1, -1)).toBe(true);
+    expect(player.hasSword).toBe(false);
+    const dropEvent = player.consumePendingSwordDrop();
+    expect(dropEvent).not.toBeNull();
+    expect(dropEvent!.launchDir).toBe(1);
+
+    const dropped1 = new DroppedSword(dropEvent!);
+    // 飛び出し直後（猶予時間中）はまだ回収されない
+    expect(dropped1.canBePickedUp).toBe(false);
+    expect(dropped1.tryReequipBy(player)).toBe(false);
+
+    // 0.4秒（猶予経過後・3秒以内）進めてプレイヤーが重なると、無敵時間中でも再装備できる
+    for (let f = 0; f < 25; f++) {
+      dropped1.fixedUpdate(DT, [floor], [], 1200);
+    }
+    expect(dropped1.canBePickedUp).toBe(true);
+    player.x = dropped1.x;
+    player.y = dropped1.y - 10;
+    expect(player.isInvincible).toBe(true);
+    expect(dropped1.tryReequipBy(player)).toBe(true);
+    expect(player.hasSword).toBe(true);
+    expect(dropped1.isFinished).toBe(true);
+
+    // 4. もう一度落とした剣を放置すると、段階的に点滅（alpha変化）したのち約3秒後に消滅する
+    const dropped2 = new DroppedSword({
+      x: 500,
+      y: 440,
+      launchDir: -1,
+      pickupGraceDuration: 0.2,
+      collectibleDuration: 3.0,
+    });
+    let sawBlinkAlpha = false;
+    const totalFrames = Math.ceil(3.25 / DT);
+    for (let f = 0; f < totalFrames; f++) {
+      dropped2.fixedUpdate(DT, [floor], [], 1200);
+      if (dropped2.isAlive && dropped2.container.alpha < 0.5) {
+        sawBlinkAlpha = true;
+      }
+    }
+    expect(sawBlinkAlpha).toBe(true);
+    expect(dropped2.isAlive).toBe(false);
+    expect(dropped2.isFinished).toBe(true);
+  });
+
+  it('剣の溜め攻撃（SwordShockwave）: 攻撃ボタン長押し完了後に離すと前方のみ（上下拡張なし）に約3倍距離飛ぶ衝撃波を放つ', () => {
+    const { player, input: inp } = createTestPlayer();
+    const floor = { x: 0, y: 500, width: 1400, height: 80 };
+    player.spawnAt(200, 500 - player.height);
+    player.fixedUpdate(DT, inp, [floor]);
+    inp.endFrame();
+
+    // 1. 未装備時は長押ししても溜めが発生しない
+    inp.setVirtualAction('attack', true);
+    for (let f = 0; f < 45; f++) {
+      player.fixedUpdate(DT, inp, [floor]);
+      inp.endFrame();
+    }
+    expect(player.isSwordChargeReady).toBe(false);
+    inp.setVirtualAction('attack', false);
+    player.fixedUpdate(DT, inp, [floor]);
+    inp.endFrame();
+    expect(player.consumePendingShockwave()).toBeNull();
+
+    // 2. 剣装備中に押下中は攻撃が暴発せず、溜め完了未満（0.25秒）で離した場合は通常剣攻撃のみ出て衝撃波は出ない
+    player.equipSword();
+    inp.setVirtualAction('attack', true);
+    for (let f = 0; f < 15; f++) {
+      player.fixedUpdate(DT, inp, [floor]);
+      inp.endFrame();
+      expect(player.isAttacking).toBe(false);
+    }
+    expect(player.isSwordChargeReady).toBe(false);
+    inp.setVirtualAction('attack', false);
+    player.fixedUpdate(DT, inp, [floor]);
+    inp.endFrame();
+    expect(player.isAttacking).toBe(true);
+    expect(player.consumePendingShockwave()).toBeNull();
+
+    // 通常剣スラッシュのクールダウン終了まで進める
+    for (let f = 0; f < 22; f++) {
+      player.fixedUpdate(DT, inp, [floor]);
+      inp.endFrame();
+    }
+
+    // 3. 溜め時間（0.6秒 = 36フレーム以上）長押ししてから離すと前方衝撃波イベントが発火する
+    inp.setVirtualAction('attack', true);
+    const chargeFrames = Math.ceil(PLAYER_CONFIG.swordChargeDuration / DT) + 2;
+    for (let f = 0; f < chargeFrames; f++) {
+      player.fixedUpdate(DT, inp, [floor]);
+      inp.endFrame();
+    }
+    expect(player.isSwordChargeReady).toBe(true);
+    expect(player.swordChargeProgress).toBe(1);
+
+    inp.setVirtualAction('attack', false);
+    player.fixedUpdate(DT, inp, [floor]);
+    inp.endFrame();
+
+    const waveEvent = player.consumePendingShockwave();
+    expect(waveEvent).not.toBeNull();
+    expect(waveEvent!.direction).toBe(1);
+
+    const wave = new SwordShockwave({
+      id: 'wave-1',
+      ...waveEvent!,
+    });
+
+    // 上下方向には広がらず、プレイヤー胴体の高さ範囲内に収まっていること
+    expect(wave.bounds.y).toBeGreaterThanOrEqual(player.y);
+    expect(wave.bounds.y + wave.bounds.height).toBeLessThanOrEqual(
+      player.y + player.height,
+    );
+
+    // 約200px離れた前方の敵にもしっかり届いてヒットすること
+    const distantEnemyHurtbox = {
+      entityId: 'far-enemy',
+      faction: 'enemy' as const,
+      rect: { x: player.x + player.width + 210, y: player.y + 10, width: 36, height: 32 },
+      active: true,
+    };
+
+    let hitFarEnemy = false;
+    for (let f = 0; f < 40; f++) {
+      wave.fixedUpdate(DT, [floor], 1400);
+      if (wave.isAlive) {
+        const hits = resolveCombatHits([wave.hitbox], [distantEnemyHurtbox]);
+        if (hits.length > 0) {
+          hitFarEnemy = true;
+        }
+      }
+    }
+    expect(hitFarEnemy).toBe(true);
+    // 最大射程（256px）を飛び切ると自動消滅すること
+    expect(wave.isAlive).toBe(false);
+    expect(wave.distanceTraveled).toBeGreaterThanOrEqual(PLAYER_CONFIG.swordShockwaveRange);
   });
 });

@@ -1,7 +1,12 @@
-import { Container, Graphics } from 'pixi.js';
+import { Container, Graphics, Text, TextStyle } from 'pixi.js';
 import type { OneWayPlatformRect, Rect } from '../../engine/physics/AABB';
 import { createHitbox, type Hitbox } from '../../engine/physics/Combat';
 import { GIMMICK_CONFIG } from '../config/constants';
+import {
+  createStageItemVisual,
+  type IStageItemVisual,
+  type StageItemKind,
+} from './StageItem';
 
 /** トゲ（ダメージ床）の配置データ */
 export interface SpikeSpawnData {
@@ -426,5 +431,327 @@ export class Checkpoint {
       .fill({ color: 0xfef08a, alpha: 0.85 })
       .circle(poleX + 24, 11 - yOff, 2 * pulse + 1)
       .fill({ color: 0xa7f3d0, alpha: 0.85 });
+  }
+}
+
+/** 宝箱の配置データ */
+export interface TreasureChestSpawnData {
+  x: number;
+  y: number;
+  /** 宝箱から獲得できるアイテム種別 ('sword' | 'mikan' | 'cake') */
+  contents: StageItemKind;
+  width?: number;
+  height?: number;
+}
+
+const CHEST_REVEAL_META: Record<
+  StageItemKind,
+  { label: string; badgeBorder: number; rayColor: number }
+> = {
+  sword: {
+    label: '★ けん をゲット！ ★',
+    badgeBorder: 0x38bdf8,
+    rayColor: 0x7dd3fc,
+  },
+  mikan: {
+    label: '★ みかん をゲット！ ★',
+    badgeBorder: 0xf97316,
+    rayColor: 0xfdba74,
+  },
+  cake: {
+    label: '★ ケーキ をゲット！ ★',
+    badgeBorder: 0xf472b6,
+    rayColor: 0xf9a8d4,
+  },
+};
+
+/**
+ * 4. 宝箱（TreasureChest）
+ * - 未開封時に重なると「▲ JUMP」吹き出しガイドを表示する
+ * - マス上でジャンプボタンを押すとフタが弾けて開き、獲得したアイテムが光輪＆ラベル付きで飛び出す分かりやすいショーケース演出を再生する
+ */
+export class TreasureChest {
+  public readonly id: string;
+  public readonly contents: StageItemKind;
+  public readonly container = new Container();
+  public readonly bounds: Rect;
+
+  private opened = false;
+  private animTimer = 0;
+  private openPopTimer = 0;
+  private revealTimer = 0;
+
+  private readonly chestRoot = new Container();
+  private readonly boxGraphic = new Graphics();
+  private readonly lidGraphic = new Graphics();
+  private readonly promptContainer = new Container();
+  private readonly revealContainer = new Container();
+  private readonly revealRays = new Graphics();
+  private readonly revealItemVisual: IStageItemVisual;
+
+  constructor(id: string, data: TreasureChestSpawnData) {
+    this.id = id;
+    this.contents = data.contents;
+    const width = data.width ?? GIMMICK_CONFIG.chest.width;
+    const height = data.height ?? GIMMICK_CONFIG.chest.height;
+
+    this.bounds = {
+      x: data.x,
+      y: data.y,
+      width,
+      height,
+    };
+
+    // 足元中央を chestRoot の変形原点にして開封時のスクワッシュ伸縮を綺麗に見せる
+    this.chestRoot.position.set(width * 0.5, height);
+    this.drawClosedOrOpenChest(false);
+    this.chestRoot.addChild(this.boxGraphic, this.lidGraphic);
+
+    // 接近時の「▲ JUMP」操作プロンプト
+    this.buildPromptBadge(width * 0.5);
+
+    // 開封時に飛び出す獲得アイテムショーケース
+    this.revealItemVisual = createStageItemVisual(this.contents);
+    this.buildRevealShowcase(width * 0.5);
+
+    this.container.position.set(this.bounds.x, this.bounds.y);
+    this.container.addChild(this.chestRoot, this.promptContainer, this.revealContainer);
+  }
+
+  /** すでに開封済みか */
+  public get isOpened(): boolean {
+    return this.opened;
+  }
+
+  /** 獲得アイテム演出が現在再生中か */
+  public get isRevealing(): boolean {
+    return this.opened && this.revealTimer < GIMMICK_CONFIG.chest.revealDuration;
+  }
+
+  /** プレイヤーが宝箱マスに重なっているかを更新する（ガイド吹き出し表示制御） */
+  public setPlayerNearby(nearby: boolean): void {
+    this.promptContainer.visible = !this.opened && nearby;
+  }
+
+  /**
+   * 宝箱を開封し、中身のアイテム種別を返す（開封済みなら null）。
+   */
+  public open(): StageItemKind | null {
+    if (this.opened) return null;
+
+    this.opened = true;
+    this.openPopTimer = 0.34;
+    this.revealTimer = 0;
+    this.promptContainer.visible = false;
+    this.revealContainer.visible = true;
+    this.drawClosedOrOpenChest(true);
+    this.updateRevealAnimation(0);
+    return this.contents;
+  }
+
+  /** リトライ時に未開封状態へ戻す */
+  public reset(): void {
+    this.opened = false;
+    this.animTimer = 0;
+    this.openPopTimer = 0;
+    this.revealTimer = 0;
+    this.chestRoot.scale.set(1, 1);
+    this.promptContainer.visible = false;
+    this.revealContainer.visible = false;
+    this.drawClosedOrOpenChest(false);
+  }
+
+  public fixedUpdate(dt: number): void {
+    this.animTimer += dt;
+
+    if (!this.opened) {
+      if (this.promptContainer.visible) {
+        this.promptContainer.position.y = -14 + Math.sin(this.animTimer * 6) * 3;
+      }
+      return;
+    }
+
+    if (this.openPopTimer > 0) {
+      this.openPopTimer = Math.max(0, this.openPopTimer - dt);
+      const p = 1 - this.openPopTimer / 0.34;
+      const bounce = Math.sin(p * Math.PI) * 0.22;
+      this.chestRoot.scale.set(1 + bounce * 0.6, 1 + bounce);
+    } else {
+      this.chestRoot.scale.set(1, 1);
+    }
+
+    if (this.revealContainer.visible) {
+      this.revealTimer += dt;
+      if (this.revealTimer >= GIMMICK_CONFIG.chest.revealDuration) {
+        this.revealContainer.visible = false;
+      } else {
+        this.updateRevealAnimation(dt);
+      }
+    }
+  }
+
+  private drawClosedOrOpenChest(isOpen: boolean): void {
+    const w = this.bounds.width;
+    const h = this.bounds.height;
+    const halfW = w * 0.5;
+
+    this.boxGraphic.clear();
+    this.lidGraphic.clear();
+
+    // 宝箱の下部ボックス本体（ベリーウッド＆ゴールド縁取り）
+    const boxH = Math.round(h * 0.62);
+    this.boxGraphic
+      .roundRect(-halfW, -boxH, w, boxH, 5)
+      .fill(0xb45309)
+      .stroke({ color: 0xfacc15, width: 2.2 })
+      .rect(-halfW + 3, -boxH + 4, w - 6, boxH - 8)
+      .fill(0xd97706)
+      .rect(-4, -boxH - 1, 8, boxH + 1)
+      .fill(0xfacc15);
+
+    if (!isOpen) {
+      // 閉じたドーム状のフタ＋お星さま鍵穴金具
+      const lidH = h - boxH + 3;
+      this.lidGraphic
+        .roundRect(-halfW - 1, -h, w + 2, lidH, 7)
+        .fill(0xd97706)
+        .stroke({ color: 0xfacc15, width: 2.2 })
+        .roundRect(-halfW + 4, -h + 3, w - 8, 4, 2)
+        .fill({ color: 0xfef08a, alpha: 0.65 })
+        .roundRect(-5.5, -boxH - 4, 11, 9, 3)
+        .fill(0xfef08a)
+        .stroke({ color: 0xb45309, width: 1.5 })
+        .circle(0, -boxH + 0.5, 2.2)
+        .fill(0xf43f5e);
+    } else {
+      // パカッと後ろへ開いたフタ＋宝箱内部のキラキラ光
+      this.boxGraphic
+        .roundRect(-halfW + 3, -boxH + 1, w - 6, 6, 3)
+        .fill(0xfef08a);
+      this.lidGraphic
+        .roundRect(-halfW + 1, -h - 8, w - 2, 11, 5)
+        .fill(0x92400e)
+        .stroke({ color: 0xfacc15, width: 2 });
+    }
+  }
+
+  private buildPromptBadge(centerX: number): void {
+    this.promptContainer.position.set(centerX, -14);
+    this.promptContainer.visible = false;
+
+    const pill = new Graphics();
+    pill
+      .roundRect(-36, -22, 72, 22, 11)
+      .fill({ color: 0x0f172a, alpha: 0.86 })
+      .stroke({ color: 0xfef08a, width: 1.8 })
+      .poly([-5, 0, 5, 0, 0, 6])
+      .fill(0xfef08a);
+
+    const txt = new Text({
+      text: '▲ JUMP',
+      style: new TextStyle({
+        fontFamily: 'sans-serif',
+        fontSize: 11,
+        fontWeight: 'bold',
+        fill: 0xfef08a,
+      }),
+    });
+    txt.anchor.set(0.5);
+    txt.position.set(0, -11);
+
+    this.promptContainer.addChild(pill, txt);
+  }
+
+  private buildRevealShowcase(centerX: number): void {
+    const meta = CHEST_REVEAL_META[this.contents];
+    this.revealContainer.position.set(centerX, -18);
+    this.revealContainer.visible = false;
+
+    // 回転する光の後光レイ
+    const rayColor = meta.rayColor;
+    this.revealRays.circle(0, -14, 26).fill({ color: 0xfef08a, alpha: 0.34 });
+    for (let i = 0; i < 8; i++) {
+      const ang = (i * Math.PI) / 4;
+      const cos = Math.cos(ang);
+      const sin = Math.sin(ang);
+      const perpX = -sin * 4.5;
+      const perpY = cos * 4.5;
+      this.revealRays
+        .poly([
+          perpX * 0.4,
+          -14 + perpY * 0.4,
+          cos * 34 + perpX,
+          -14 + sin * 34 + perpY,
+          cos * 34 - perpX,
+          -14 + sin * 34 - perpY,
+        ])
+        .fill({ color: rayColor, alpha: 0.35 });
+    }
+
+    // 大きく見やすいアイテム本体アイコン (1.28倍)
+    this.revealItemVisual.view.scale.set(1.28, 1.28);
+
+    // 上部の「★ 〇〇 をゲット！ ★」リボンバナー
+    const banner = new Container();
+    banner.position.set(0, -52);
+
+    const bannerBg = new Graphics();
+    bannerBg
+      .roundRect(-78, -14, 156, 26, 13)
+      .fill({ color: 0x0f172a, alpha: 0.92 })
+      .stroke({ color: meta.badgeBorder, width: 2.5 });
+
+    const bannerText = new Text({
+      text: meta.label,
+      style: new TextStyle({
+        fontFamily: 'sans-serif',
+        fontSize: 13,
+        fontWeight: 'bold',
+        fill: 0xfef08a,
+      }),
+    });
+    bannerText.anchor.set(0.5);
+    bannerText.position.set(0, -1);
+
+    banner.addChild(bannerBg, bannerText);
+    this.revealContainer.addChild(
+      this.revealRays,
+      this.revealItemVisual.view,
+      banner,
+    );
+  }
+
+  private updateRevealAnimation(dt: number): void {
+    const duration = Math.max(0.1, GIMMICK_CONFIG.chest.revealDuration);
+    const p = Math.min(1, this.revealTimer / duration);
+
+    // 飛び出し上昇 (0 ~ 0.22) → ホバー展示 (0.22 ~ 0.78) → ふんわりフェードアウト (0.78 ~ 1.0)
+    let riseRatio = 1;
+    let scale = 1;
+    let alpha = 1;
+
+    if (p < 0.22) {
+      const t = p / 0.22;
+      riseRatio = 1 - Math.pow(1 - t, 3);
+      scale = 0.4 + riseRatio * 0.72;
+    } else if (p < 0.78) {
+      const settle = Math.min(1, (p - 0.22) / 0.12);
+      scale = 1.12 - settle * 0.12;
+      riseRatio = 1 + Math.sin((p - 0.22) * 10) * 0.06;
+    } else {
+      const fadeT = (p - 0.78) / 0.22;
+      riseRatio = 1 + fadeT * 0.35;
+      scale = 1 + fadeT * 0.08;
+      alpha = Math.max(0, 1 - fadeT);
+    }
+
+    this.revealContainer.position.y = -10 - riseRatio * 34;
+    this.revealContainer.scale.set(scale, scale);
+    this.revealContainer.alpha = alpha;
+
+    this.revealRays.pivot.set(0, -14);
+    this.revealRays.position.set(0, -14);
+    this.revealRays.rotation += dt * 1.8;
+    this.revealItemVisual.update(0, null, dt);
   }
 }

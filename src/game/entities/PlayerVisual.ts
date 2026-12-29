@@ -2,6 +2,7 @@ import { Container, Graphics, Sprite } from 'pixi.js';
 import type { PlayerTextures } from '../assets/playerAssets';
 import { GIMMICK_CONFIG, PLAYER_CONFIG } from '../config/constants';
 import type { PlayerStateId } from './PlayerStates';
+import { drawKnightSwordGraphic } from './StageItem';
 
 /** キャラクター描画更新に渡す状態情報 */
 export interface CharacterVisualState {
@@ -25,6 +26,12 @@ export interface CharacterVisualState {
   invincibleTimer?: number;
   /** みかんパワーアップ（無敵＆空中無限ジャンプ）の残り秒数 */
   powerUpRemaining?: number;
+  /** 剣を装備しているか */
+  hasSword?: boolean;
+  /** 現在の攻撃エフェクトが剣スラッシュか */
+  attackIsSword?: boolean;
+  /** 剣の溜め進行度 (0.0 ~ 1.0、1.0 で溜め完了発光) */
+  swordChargeProgress?: number;
 }
 
 /**
@@ -50,7 +57,9 @@ export class PenguinSpriteVisual implements ICharacterVisual {
   private readonly powerAura = new Graphics();
   private readonly bodyMotion = new Container();
   private readonly slashEffect = new Graphics();
+  private readonly chargeEffect = new Graphics();
   private readonly sprite: Sprite;
+  private readonly heldSword = new Graphics();
   private readonly textures: PlayerTextures;
 
   /** ゲーム内での目標表示高さ (px) */
@@ -60,6 +69,7 @@ export class PenguinSpriteVisual implements ICharacterVisual {
   private idleTimer = 0;
   private airFlapTimer = 0;
   private auraPhase = 0;
+  private chargePhase = 0;
 
   /** スクワッシュ＆ストレッチ変形量（1.0 が基準） */
   private deformX = 1;
@@ -83,8 +93,17 @@ export class PenguinSpriteVisual implements ICharacterVisual {
     const texHeight = Math.max(1, textures.wingDown.height);
     this.sprite.scale.set(this.targetHeight / texHeight);
 
-    this.bodyMotion.addChild(this.sprite);
-    this.view.addChild(this.shadow, this.bodyMotion, this.powerAura, this.slashEffect);
+    drawKnightSwordGraphic(this.heldSword, 0.96);
+    this.heldSword.visible = false;
+
+    this.bodyMotion.addChild(this.sprite, this.heldSword);
+    this.view.addChild(
+      this.shadow,
+      this.bodyMotion,
+      this.powerAura,
+      this.slashEffect,
+      this.chargeEffect,
+    );
   }
 
   public update(state: CharacterVisualState, dt: number): void {
@@ -194,6 +213,15 @@ export class PenguinSpriteVisual implements ICharacterVisual {
     this.sprite.scale.set(this.targetHeight / Math.max(1, nextTexture.height));
 
     const mirrorX = hasDedicatedLeft ? 1 : effectiveFacing;
+    const swordDirInsideBody = hasDedicatedLeft ? effectiveFacing : 1;
+    const chargeProgress = state.swordChargeProgress ?? 0;
+    this.updateHeldSwordPose(
+      Boolean(state.hasSword || (isAttacking && state.attackIsSword)),
+      isAttacking && Boolean(state.attackIsSword) ? state.attackProgress! : null,
+      swordDirInsideBody,
+      chargeProgress,
+    );
+
     this.bodyMotion.position.y = PLAYER_CONFIG.visualFootOffsetY + hopY;
     this.bodyMotion.rotation = tilt * effectiveFacing;
     this.bodyMotion.scale.set(
@@ -212,8 +240,13 @@ export class PenguinSpriteVisual implements ICharacterVisual {
     // 4. みかんパワーアップ時のきらきらシトラスオーラ描画
     this.updatePowerUpAura(state.powerUpRemaining ?? 0, dt);
 
-    // 5. 羽スイング攻撃のパステル三日月＆お星さまエフェクト描画
-    this.updateWingSlashEffect(isAttacking ? state.attackProgress! : null, effectiveFacing);
+    // 5. 羽スイング／剣スラッシュ攻撃エフェクト＆剣チャージ発光描画
+    this.updateWingSlashEffect(
+      isAttacking ? state.attackProgress! : null,
+      effectiveFacing,
+      Boolean(state.attackIsSword),
+    );
+    this.updateSwordChargeEffect(chargeProgress, effectiveFacing, dt);
 
     // 5. 影の表示
     if (state.grounded) {
@@ -275,8 +308,90 @@ export class PenguinSpriteVisual implements ICharacterVisual {
     }
   }
 
-  /** 前方にポップな三日月スラッシュ軌跡ときらきら星を描画する */
-  private updateWingSlashEffect(progress: number | null, dir: 1 | -1): void {
+  /** 手に持っている剣の向き・溜め構え・振り下ろしポーズを更新する */
+  private updateHeldSwordPose(
+    showSword: boolean,
+    swordAttackProgress: number | null,
+    localDir: 1 | -1,
+    chargeProgress = 0,
+  ): void {
+    if (!showSword) {
+      this.heldSword.visible = false;
+      return;
+    }
+
+    this.heldSword.visible = true;
+    this.heldSword.scale.set(localDir, 1);
+
+    if (swordAttackProgress !== null) {
+      const p = swordAttackProgress;
+      // 頭上後方から前方下まで大きく円を描くように剣を振り抜く
+      const swingT = Math.min(1, p * 1.25);
+      const swingAngle = -1.85 + swingT * 3.45;
+      const orbitAngle = -2.1 + swingT * 2.8;
+      const handX = 8 + Math.cos(orbitAngle) * 14;
+      const handY = -38 + Math.sin(orbitAngle) * 14;
+      this.heldSword.position.set(handX * localDir, handY);
+      this.heldSword.rotation = swingAngle * localDir;
+    } else if (chargeProgress > 0) {
+      // 溜め中は剣をぐっと引き絞って構えるポーズ
+      const pullBack = chargeProgress * 6;
+      this.heldSword.position.set((11 - pullBack) * localDir, -28 - chargeProgress * 4);
+      this.heldSword.rotation = (0.25 - chargeProgress * 0.65) * localDir;
+    } else {
+      const walkBob = Math.sin(this.walkPhase) * 0.14;
+      this.heldSword.position.set(13 * localDir, -25);
+      this.heldSword.rotation = (0.44 + walkBob) * localDir;
+    }
+  }
+
+  /** 剣の溜め進行に応じたエネルギー収束リングと、溜め完了時の剣先きらめきを描画する */
+  private updateSwordChargeEffect(
+    chargeProgress: number,
+    dir: 1 | -1,
+    dt: number,
+  ): void {
+    this.chargeEffect.clear();
+    if (chargeProgress <= 0) {
+      this.chargeEffect.visible = false;
+      return;
+    }
+
+    this.chargeEffect.visible = true;
+    this.chargePhase += dt * (chargeProgress >= 1 ? 18 : 10);
+
+    // 引き絞った剣の刀身付近の座標
+    const focusX = (8 - chargeProgress * 3) * dir;
+    const focusY = -44 - chargeProgress * 3;
+
+    if (chargeProgress < 1) {
+      // 溜め途中：外側から剣先へエネルギーが収束する水色リング
+      const shrinkR = 26 - chargeProgress * 15;
+      this.chargeEffect
+        .circle(focusX, focusY, shrinkR)
+        .stroke({ color: 0x7dd3fc, width: 2, alpha: 0.35 + chargeProgress * 0.45 })
+        .circle(focusX, focusY, 4 + chargeProgress * 4)
+        .fill({ color: 0xe0f2fe, alpha: 0.5 + chargeProgress * 0.35 });
+      return;
+    }
+
+    // 溜め完了（1.0）：ゴールド＆シアンの脈動オーラと十字スターフレアで発射OKを明示
+    const pulse = 1 + Math.sin(this.chargePhase) * 0.22;
+    this.chargeEffect
+      .circle(focusX, focusY, 15 * pulse)
+      .fill({ color: 0x38bdf8, alpha: 0.32 })
+      .stroke({ color: 0xfef08a, width: 2.4, alpha: 0.92 });
+
+    this.drawDiamondStar(this.chargeEffect, focusX, focusY, 13 * pulse, 0xffffff, 0.95);
+    this.drawDiamondStar(this.chargeEffect, focusX, focusY, 8.5 * pulse, 0xfacc15, 0.95);
+  }
+
+  /** 前方にポップなスラッシュ軌跡（剣装備時は頭上〜前方に円形に広がる大斬撃リング＆円弧波）を描画する */
+  private updateWingSlashEffect(
+    progress: number | null,
+    dir: 1 | -1,
+    isSword = false,
+  ): void {
     this.slashEffect.clear();
     if (progress === null) {
       this.slashEffect.visible = false;
@@ -285,6 +400,89 @@ export class PenguinSpriteVisual implements ICharacterVisual {
 
     this.slashEffect.visible = true;
     const alpha = progress < 0.65 ? 0.95 : Math.max(0, ((1 - progress) / 0.35) * 0.95);
+
+    if (isSword) {
+      // 剣スラッシュ：背面には出さず、頭上(-110°)〜前方(0°)〜足元前(+110°)の220°円弧のみが同心円状に広がる
+      const ease = 1 - Math.pow(1 - progress, 2.2);
+      const cx = (12 + ease * 8) * dir;
+      const cy = -38;
+      const outerR = 22 + ease * 48; // 最大半径 70px
+      const innerR = outerR * (0.46 + progress * 0.3);
+
+      const startDeg = -110;
+      const endDeg = 110; // 合計 220°（頭上〜前方〜足元前のみ、後ろ側なし）
+      const steps = 18;
+
+      // 1. 220°扇形の淡い拡大オーラ波（360°の円は描かず前〜頭上の220°のみ）
+      const fanPoly: number[] = [];
+      for (let i = 0; i <= steps; i++) {
+        const rad = ((startDeg + ((endDeg - startDeg) * i) / steps) * Math.PI) / 180;
+        fanPoly.push(
+          cx + Math.cos(rad) * outerR * dir,
+          cy + Math.sin(rad) * outerR,
+        );
+      }
+      const fanInnerR = Math.max(10, innerR * 0.55);
+      for (let i = steps; i >= 0; i--) {
+        const rad = ((startDeg + ((endDeg - startDeg) * i) / steps) * Math.PI) / 180;
+        fanPoly.push(
+          cx + Math.cos(rad) * fanInnerR * dir,
+          cy + Math.sin(rad) * fanInnerR,
+        );
+      }
+      this.slashEffect
+        .poly(fanPoly)
+        .fill({ color: 0x38bdf8, alpha: alpha * 0.18 });
+
+      // 2. 両端がシャープに細くなる 220° 三日月ブレード円弧波
+      const arcPoly: number[] = [];
+      for (let i = 0; i <= steps; i++) {
+        const deg = startDeg + ((endDeg - startDeg) * i) / steps;
+        const rad = (deg * Math.PI) / 180;
+        arcPoly.push(
+          cx + Math.cos(rad) * outerR * dir,
+          cy + Math.sin(rad) * outerR,
+        );
+      }
+      for (let i = steps; i >= 0; i--) {
+        const t = i / steps;
+        const deg = startDeg + (endDeg - startDeg) * t;
+        const rad = (deg * Math.PI) / 180;
+        // 両端 (t=0, t=1) で outerR に収束し、中央付近で厚みを持つ美しい三日月円弧
+        const thicknessT = Math.sin(t * Math.PI);
+        const rIn = outerR - (outerR - innerR) * thicknessT;
+        arcPoly.push(
+          cx + Math.cos(rad) * rIn * dir,
+          cy + Math.sin(rad) * rIn,
+        );
+      }
+
+      this.slashEffect
+        .poly(arcPoly)
+        .fill({ color: 0xe0f2fe, alpha: alpha * 0.86 })
+        .stroke({ color: 0xfacc15, width: 2.5, alpha: alpha * 0.94 });
+
+      // 3. 220°円弧の前方〜頭上外周に弾けるお星さま
+      const starAnglesDeg = [-92, -38, 12, 64];
+      for (let i = 0; i < starAnglesDeg.length; i++) {
+        const rad = ((starAnglesDeg[i]! + progress * 16) * Math.PI) / 180;
+        const sr = outerR + 3;
+        const sx = cx + Math.cos(rad) * sr * dir;
+        const sy = cy + Math.sin(rad) * sr;
+        const starSize = i % 2 === 0 ? 8.5 : 6.5;
+        this.drawDiamondStar(this.slashEffect, sx, sy, starSize, 0xffffff, alpha);
+        this.drawDiamondStar(
+          this.slashEffect,
+          sx,
+          sy,
+          starSize * 0.62,
+          i % 2 === 0 ? 0xfacc15 : 0x38bdf8,
+          alpha,
+        );
+      }
+      return;
+    }
+
     const reachX = (22 + progress * 16) * dir;
     const centerY = -30 + progress * 6;
 
@@ -424,7 +622,24 @@ export class PlaceholderPenguinVisual implements ICharacterVisual {
     this.slash.clear();
     if (state.attackProgress !== null && state.attackProgress !== undefined) {
       this.wing.rotation = -1.1 + state.attackProgress * 1.4;
-      this.slash.circle(28, -28, 12).fill({ color: 0xfde047, alpha: 0.7 });
+      if (state.attackIsSword) {
+        const r = 24 + state.attackProgress * 44;
+        const pts: number[] = [];
+        for (let deg = -110; deg <= 110; deg += 20) {
+          const rad = (deg * Math.PI) / 180;
+          pts.push(14 + Math.cos(rad) * r, -38 + Math.sin(rad) * r);
+        }
+        for (let deg = 110; deg >= -110; deg -= 20) {
+          const rad = (deg * Math.PI) / 180;
+          pts.push(14 + Math.cos(rad) * r * 0.65, -38 + Math.sin(rad) * r * 0.65);
+        }
+        this.slash
+          .poly(pts)
+          .fill({ color: 0x7dd3fc, alpha: 0.55 })
+          .stroke({ color: 0xfef08a, width: 2.5, alpha: 0.85 });
+      } else {
+        this.slash.circle(28, -28, 12).fill({ color: 0xfde047, alpha: 0.72 });
+      }
     }
   }
 

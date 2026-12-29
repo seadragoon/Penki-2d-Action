@@ -203,17 +203,19 @@ export function emitCelebrationSparkles(
   particles: ParticleSystem,
   x: number,
   y: number,
-  preset: 'heal' | 'mikan' | 'checkpoint' | 'goal',
+  preset: 'heal' | 'mikan' | 'sword' | 'checkpoint' | 'goal',
 ): void {
-  const count = preset === 'goal' ? 16 : preset === 'mikan' ? 14 : 10;
+  const count = preset === 'goal' ? 16 : preset === 'mikan' || preset === 'sword' ? 14 : 10;
   const palette =
     preset === 'heal'
       ? [0xf472b6, 0xfef08a, 0xffffff]
       : preset === 'mikan'
         ? [0xf97316, 0xfb923c, 0xfef08a, 0xffffff]
-        : preset === 'checkpoint'
-          ? [0x34d399, 0xfef08a, 0xa7f3d0]
-          : [0xfacc15, 0xf472b6, 0x38bdf8, 0x4ade80];
+        : preset === 'sword'
+          ? [0x38bdf8, 0x7dd3fc, 0xfacc15, 0xffffff]
+          : preset === 'checkpoint'
+            ? [0x34d399, 0xfef08a, 0xa7f3d0]
+            : [0xfacc15, 0xf472b6, 0x38bdf8, 0x4ade80];
 
   for (let i = 0; i < count; i++) {
     const angle = -Math.PI * 0.15 - Math.random() * Math.PI * 0.7;

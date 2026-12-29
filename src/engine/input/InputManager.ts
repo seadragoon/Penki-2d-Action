@@ -106,6 +106,19 @@ export class InputManager {
     return codes.some((code) => this.justPressedCodes.has(code));
   }
 
+  /**
+   * 指定アクションの今フレーム押下瞬間フラグ（justPressed）を消費済みにしてクリアする。
+   * 宝箱をジャンプボタンで開けた瞬間に通常のジャンプが同時暴発しないようにするために使用する。
+   */
+  public consumeJustPressed(action: string): void {
+    this.virtualJustPressedActions.delete(action);
+    const codes = this.bindings.get(action);
+    if (!codes) return;
+    for (const code of codes) {
+      this.justPressedCodes.delete(code);
+    }
+  }
+
   /** 指定アクションがこの固定フレームで離された瞬間か */
   public isJustReleased(action: string): boolean {
     if (this.virtualJustReleasedActions.has(action)) return true;

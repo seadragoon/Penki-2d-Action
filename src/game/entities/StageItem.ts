@@ -1,10 +1,15 @@
 import { Container, Graphics, Sprite, type Texture } from 'pixi.js';
-import { intersectsAABB, type Rect } from '../../engine/physics/AABB';
+import {
+  intersectsAABB,
+  moveAndSlideAABB,
+  type OneWayPlatformRect,
+  type Rect,
+} from '../../engine/physics/AABB';
 import { getItemTextures } from '../assets/itemAssets';
 import { GIMMICK_CONFIG } from '../config/constants';
 
-/** サポートするステージアイテム種別（'cake': HP回復ケーキ, 'mikan': 無敵＆空中無限ジャンプみかん） */
-export type StageItemKind = 'cake' | 'mikan';
+/** サポートするステージアイテム種別（'cake': HP回復ケーキ, 'mikan': 無敵＆空中無限ジャンプみかん, 'sword': 装備剣） */
+export type StageItemKind = 'cake' | 'mikan' | 'sword';
 
 /** アイテムのスポーン配置定義 */
 export interface StageItemSpawnData {
@@ -22,14 +27,58 @@ export interface StageItemTarget {
   readonly bounds: Rect;
   readonly hp: number;
   readonly maxHp: number;
+  readonly hasSword?: boolean;
   heal(amount: number): number;
   activateMikanPower?(durationSec: number): void;
+  equipSword?(): void;
 }
 
 /** アイテム見た目の抽象インターフェース（後からスプライトへ差し替え可能） */
 export interface IStageItemVisual {
   readonly view: Container;
   update(bobOffsetY: number, collectProgress: number | null, dt: number): void;
+}
+
+/**
+ * 共通のファンタジー騎士剣アイコンを `Graphics` に描画するヘルパー。
+ * 切っ先が上向き (0, -length)、柄の下端が原点付近になるよう中心基準で描画する。
+ * アイテム・ドロップ剣・プレイヤー手持ち剣・HUDステータスアイコンで共通利用する。
+ */
+export function drawKnightSwordGraphic(g: Graphics, scale = 1): void {
+  const s = scale;
+
+  // 刀身（シルバーホワイト＋スカイブルーの輝きエッジ）
+  g.poly([
+    0,
+    -26 * s,
+    4.5 * s,
+    -19 * s,
+    4.2 * s,
+    -4 * s,
+    -4.2 * s,
+    -4 * s,
+    -4.5 * s,
+    -19 * s,
+  ])
+    .fill(0xe0f2fe)
+    .stroke({ color: 0x0284c7, width: 1.5 * s });
+
+  // 刀身中央の光沢ハイライト筋
+  g.poly([0, -24 * s, 1.8 * s, -18 * s, 1.5 * s, -5 * s, 0, -5 * s]).fill(0xffffff);
+
+  // 鍔（ゴールドの翼型クロスガード）
+  g.roundRect(-8.5 * s, -5 * s, 17 * s, 4.2 * s, 2 * s)
+    .fill(0xfacc15)
+    .stroke({ color: 0xb45309, width: 1.2 * s });
+
+  // 鍔中央のピンク宝石
+  g.circle(0, -2.9 * s, 2 * s).fill(0xf43f5e);
+
+  // グリップ（持ち手）と柄頭（ポメル）
+  g.roundRect(-2.2 * s, -0.8 * s, 4.4 * s, 6.5 * s, 1.5 * s).fill(0x1e3a8a);
+  g.circle(0, 6.8 * s, 2.8 * s)
+    .fill(0xfacc15)
+    .stroke({ color: 0xb45309, width: 1.1 * s });
 }
 
 /**
@@ -111,7 +160,6 @@ export class MikanItemVisual implements IStageItemVisual {
     const targetW = GIMMICK_CONFIG.mikan.width;
     const targetH = GIMMICK_CONFIG.mikan.height;
 
-    // 背後の温かなシトラスオレンジ光輪
     this.halo
       .circle(0, -targetH * 0.52, 20)
       .fill({ color: 0xfb923c, alpha: 0.28 })
@@ -126,7 +174,6 @@ export class MikanItemVisual implements IStageItemVisual {
       sprite.scale.set(scale);
       this.itemRoot.addChild(sprite);
     } else {
-      // 単体テスト等テクスチャ未ロード時のフォールバック仮図形
       const fallback = new Graphics();
       fallback
         .ellipse(0, -targetH * 0.48, targetW * 0.5, targetH * 0.46)
@@ -157,6 +204,58 @@ export class MikanItemVisual implements IStageItemVisual {
       0xf97316,
       0xfef08a,
     );
+  }
+}
+
+/**
+ * 剣アイテムのビジュアル（斜めに輝くファンタジー剣＋スカイブルー＆ゴールド光輪）
+ */
+export class SwordItemVisual implements IStageItemVisual {
+  public readonly view = new Container();
+
+  private readonly halo = new Graphics();
+  private readonly itemRoot = new Container();
+  private readonly swordGraphic = new Graphics();
+  private readonly sparkleGraphics = new Graphics();
+
+  constructor() {
+    this.halo
+      .circle(0, -16, 20)
+      .fill({ color: 0x38bdf8, alpha: 0.24 })
+      .circle(0, -16, 13)
+      .fill({ color: 0xfef08a, alpha: 0.26 });
+
+    drawKnightSwordGraphic(this.swordGraphic, 1.02);
+    this.swordGraphic.position.set(0, -11);
+    this.swordGraphic.rotation = 0.38;
+
+    this.itemRoot.addChild(this.swordGraphic);
+    this.view.addChild(this.halo, this.itemRoot, this.sparkleGraphics);
+  }
+
+  public update(bobOffsetY: number, collectProgress: number | null, _dt: number): void {
+    updateFloatingItemVisual(
+      this.view,
+      this.halo,
+      this.itemRoot,
+      this.sparkleGraphics,
+      bobOffsetY,
+      collectProgress,
+      0x38bdf8,
+      0xfacc15,
+    );
+  }
+}
+
+/** アイテム種別に応じた見た目インスタンスを生成するヘルパー（宝箱開封ショーケースでも利用） */
+export function createStageItemVisual(kind: StageItemKind): IStageItemVisual {
+  switch (kind) {
+    case 'sword':
+      return new SwordItemVisual();
+    case 'mikan':
+      return new MikanItemVisual();
+    case 'cake':
+      return new CakeItemVisual();
   }
 }
 
@@ -380,14 +479,254 @@ export class MikanItem extends BaseStageItem {
   }
 }
 
+/**
+ * 3. 装備アイテム：剣（SwordItem）
+ * - 未装備時に触れると剣を装備し、通常攻撃がリーチ2倍の剣攻撃へ強化される（既に装備中は温存）
+ */
+export class SwordItem extends BaseStageItem {
+  public readonly kind = 'sword' as const;
+
+  constructor(id: string, data: StageItemSpawnData, visual?: IStageItemVisual) {
+    super({
+      id,
+      x: data.x,
+      y: data.y,
+      width: GIMMICK_CONFIG.sword.width,
+      height: GIMMICK_CONFIG.sword.height,
+      bobAmplitude: GIMMICK_CONFIG.sword.bobAmplitude,
+      bobAngularSpeed: GIMMICK_CONFIG.sword.bobAngularSpeed,
+      collectDuration: GIMMICK_CONFIG.sword.collectDuration,
+      visual: visual ?? new SwordItemVisual(),
+    });
+  }
+
+  public tryCollectBy(target: StageItemTarget): boolean {
+    if (!this.isActive || target.hp <= 0) return false;
+    if (target.hasSword) return false;
+    if (!intersectsAABB(target.bounds, this.bounds)) return false;
+
+    if (!this.collect()) return false;
+    target.equipSword?.();
+    return true;
+  }
+}
+
 /** スポーン設定から対応するアイテムインスタンスを生成するファクトリ */
 export function createStageItem(
   id: string,
   data: StageItemSpawnData,
   visual?: IStageItemVisual,
 ): BaseStageItem {
-  if (data.kind === 'mikan') {
-    return new MikanItem(id, data, visual);
+  switch (data.kind) {
+    case 'mikan':
+      return new MikanItem(id, data, visual);
+    case 'sword':
+      return new SwordItem(id, data, visual);
+    case 'cake':
+      return new CakeItem(id, data, visual);
   }
-  return new CakeItem(id, data, visual);
+}
+
+/**
+ * 被弾時にプレイヤーの手から前方または後方へ「ぴょーん」と弾き飛ばされるドロップ剣。
+ * - 放物線を描いて回転しながら飛び、壁や床で軽くバウンドする
+ * - 飛び出し猶予（0.28秒）経過後、約3秒以内にプレイヤーが触れれば再装備できる
+ * - 時間経過とともに点滅が段階的に速くなり、制限時間を過ぎると消滅する
+ */
+export class DroppedSword {
+  public readonly container = new Container();
+
+  public x: number;
+  public y: number;
+  public readonly width = GIMMICK_CONFIG.droppedSword.width;
+  public readonly height = GIMMICK_CONFIG.droppedSword.height;
+  public vx: number;
+  public vy: number;
+  public grounded = false;
+
+  private readonly pickupGraceDuration: number;
+  private readonly collectibleDuration: number;
+  private readonly launchDir: -1 | 1;
+
+  private age = 0;
+  private expired = false;
+  private reequipped = false;
+
+  private readonly haloGraphic = new Graphics();
+  private readonly swordPivot = new Container();
+  private readonly swordGraphic = new Graphics();
+
+  constructor(params: {
+    x: number;
+    y: number;
+    launchDir: -1 | 1;
+    pickupGraceDuration?: number;
+    collectibleDuration?: number;
+  }) {
+    this.x = params.x;
+    this.y = params.y;
+    this.launchDir = params.launchDir;
+    this.vx = params.launchDir * GIMMICK_CONFIG.droppedSword.launchSpeedX;
+    this.vy = GIMMICK_CONFIG.droppedSword.launchSpeedY;
+
+    this.pickupGraceDuration =
+      params.pickupGraceDuration ?? GIMMICK_CONFIG.droppedSword.pickupGraceDuration;
+    this.collectibleDuration =
+      params.collectibleDuration ?? GIMMICK_CONFIG.droppedSword.collectibleDuration;
+
+    this.haloGraphic
+      .circle(0, 0, 17)
+      .fill({ color: 0x38bdf8, alpha: 0.2 })
+      .stroke({ color: 0xfacc15, width: 1.5, alpha: 0.65 });
+
+    drawKnightSwordGraphic(this.swordGraphic, 1.0);
+    // 回転中心を剣の重心付近に合わせる
+    this.swordGraphic.position.set(0, 8);
+    this.swordPivot.addChild(this.swordGraphic);
+
+    this.container.addChild(this.haloGraphic, this.swordPivot);
+    this.syncContainerPosition();
+  }
+
+  /** 総寿命（猶予時間＋回収可能時間） */
+  public get totalLifetime(): number {
+    return this.pickupGraceDuration + this.collectibleDuration;
+  }
+
+  /** まだフィールド上に存在しているか（未回収かつ制限時間内） */
+  public get isAlive(): boolean {
+    return !this.expired && !this.reequipped;
+  }
+
+  /** 消滅または回収済みで破棄対象か */
+  public get isFinished(): boolean {
+    return this.expired || this.reequipped;
+  }
+
+  /** 飛び出し直後の猶予を過ぎてプレイヤーが再装備可能な状態か */
+  public get canBePickedUp(): boolean {
+    return this.isAlive && this.age >= this.pickupGraceDuration;
+  }
+
+  /** 当たり判定 AABB */
+  public get bounds(): Rect {
+    return {
+      x: this.x,
+      y: this.y,
+      width: this.width,
+      height: this.height,
+    };
+  }
+
+  /** プレイヤーとの接触を判定し、時間内であれば再装備させる */
+  public tryReequipBy(target: StageItemTarget): boolean {
+    if (!this.canBePickedUp) return false;
+    if (target.hp <= 0 || target.hasSword) return false;
+    if (!intersectsAABB(target.bounds, this.bounds)) return false;
+
+    this.reequipped = true;
+    this.container.visible = false;
+    target.equipSword?.();
+    return true;
+  }
+
+  /** 放物線移動・地形バウンド・段階的点滅の更新 */
+  public fixedUpdate(
+    dt: number,
+    solids: readonly Rect[],
+    oneWayPlatforms: readonly OneWayPlatformRect[] = [],
+    stageWidth?: number,
+  ): void {
+    if (!this.isAlive) {
+      this.container.visible = false;
+      return;
+    }
+
+    this.age += dt;
+    if (this.age >= this.totalLifetime) {
+      this.expired = true;
+      this.container.visible = false;
+      return;
+    }
+
+    // 1. 物理移動と壁・床バウンド
+    const prevVx = this.vx;
+    this.vy = Math.min(this.vy + GIMMICK_CONFIG.droppedSword.gravity * dt, 860);
+    const prevVy = this.vy;
+
+    const result = moveAndSlideAABB(this.bounds, this.vx, this.vy, dt, solids, {
+      oneWayPlatforms,
+    });
+
+    this.x = result.x;
+    this.y = result.y;
+    this.vx = result.vx;
+    this.vy = result.vy;
+    this.grounded = result.grounded;
+
+    // 壁に当たったら反対側へ跳ね返る
+    if (result.hitWallLeft || result.hitWallRight) {
+      this.vx = -prevVx * 0.65;
+    }
+
+    // ステージ左右端からは飛び出さないように跳ね返す
+    if (this.x < 0) {
+      this.x = 0;
+      this.vx = Math.abs(prevVx) * 0.65;
+    } else if (stageWidth !== undefined && this.x + this.width > stageWidth) {
+      this.x = Math.max(0, stageWidth - this.width);
+      this.vx = -Math.abs(prevVx) * 0.65;
+    }
+
+    // 床に落ちた瞬間は軽く1〜2回弾んでから静止する
+    if (result.grounded) {
+      if (prevVy > 90) {
+        this.vy = -prevVy * 0.38;
+        this.vx *= 0.68;
+        this.grounded = false;
+      } else {
+        this.vx *= Math.exp(-12 * dt);
+        if (Math.abs(this.vx) < 4) this.vx = 0;
+      }
+    }
+
+    // 2. くるくる回転（空中）→ 地面に刺さる/斜め静止ポーズ
+    if (!this.grounded) {
+      this.swordPivot.rotation += this.launchDir * 14 * dt;
+    } else {
+      const targetRot = this.launchDir * 0.42;
+      this.swordPivot.rotation += (targetRot - this.swordPivot.rotation) * Math.min(1, 16 * dt);
+    }
+
+    // 3. 残り時間に応じた段階的点滅演出（序盤: 常時点灯 → 中盤: ゆっくり点滅 → 終盤: 高速点滅）
+    this.updateProgressiveBlink();
+    this.syncContainerPosition();
+  }
+
+  private updateProgressiveBlink(): void {
+    if (this.age < this.pickupGraceDuration) {
+      this.container.alpha = 0.92;
+      return;
+    }
+
+    const elapsedCollect = this.age - this.pickupGraceDuration;
+    const ratio = elapsedCollect / Math.max(0.01, this.collectibleDuration);
+
+    if (ratio < 0.36) {
+      // 前半（約1秒強）：くっきり表示
+      this.container.alpha = 1;
+    } else if (ratio < 0.72) {
+      // 中盤（残り約1〜2秒）：ゆっくり点滅
+      const blink = Math.floor(elapsedCollect * 8) % 2 === 0;
+      this.container.alpha = blink ? 1 : 0.28;
+    } else {
+      // 終盤（残り約0.8秒以下）：消滅間際の高速点滅
+      const fastBlink = Math.floor(elapsedCollect * 20) % 2 === 0;
+      this.container.alpha = fastBlink ? 0.95 : 0.12;
+    }
+  }
+
+  private syncContainerPosition(): void {
+    this.container.position.set(this.x + this.width * 0.5, this.y + this.height * 0.5);
+  }
 }
