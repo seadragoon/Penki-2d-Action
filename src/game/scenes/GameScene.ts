@@ -68,9 +68,16 @@ import {
   findStageNode,
   getWorldById,
 } from '../world/worlds';
+import type { StoryId } from '../story/StoryTypes';
 import { ResultScene } from './ResultScene';
+import { StoryScene } from './StoryScene';
 import { TitleScene } from './TitleScene';
 import { WorldMapScene } from './WorldMapScene';
+
+/** ステージ初回クリア後に自動再生するストーリーのマッピング */
+const STAGE_CLEAR_STORIES: Partial<Record<string, StoryId>> = {
+  '1-5': 'world1-clear',
+};
 
 export { formatHudTime as formatPlayTime };
 
@@ -168,6 +175,7 @@ export class GameScene extends Scene {
   private readonly saveMgr: SaveManager;
   private readonly enableDebugWorld: boolean | undefined;
   private pendingUnlockNotice: string | null = null;
+  private pendingClearStoryId: StoryId | null = null;
 
   /** 残機・スコア・タイム・リトライ計測値 */
   private lives: number = PLAYER_CONFIG.initialLives;
@@ -1172,6 +1180,7 @@ export class GameScene extends Scene {
     this.phaseTimer = 0;
     this.hitstopTimer = 0;
     this.runDustTimer = 0;
+    this.pendingClearStoryId = null;
     this.noticeBanner.visible = false;
     this.clearModal.visible = false;
     this.pauseModal.close();
@@ -1726,6 +1735,14 @@ export class GameScene extends Scene {
         } else {
           this.pendingUnlockNotice = null;
         }
+
+        // 対象ステージ（例: 1-5）の初回クリア時のみクリア後ストーリーを再生する
+        const clearStoryId = STAGE_CLEAR_STORIES[this.stageNodeId];
+        if (clearStoryId && !this.worldSaveData.viewedStoryIds.includes(clearStoryId)) {
+          this.pendingClearStoryId = clearStoryId;
+        } else {
+          this.pendingClearStoryId = null;
+        }
       }
 
       this.phase = 'stage-clear';
@@ -1850,18 +1867,41 @@ export class GameScene extends Scene {
       this.returnToTitle();
       return;
     }
-    this.game.scenes.changeScene(
-      new WorldMapScene(this.game, {
-        saveData: cloneSaveData(this.worldSaveData),
-        isNewGameSession: this.isNewGameSession,
-        saveManager: this.saveMgr,
-        unlockNotice: this.pendingUnlockNotice,
-        enableDebugWorld: this.enableDebugWorld,
-        initialWorldId: this.isDebugWorldMode
-          ? DEBUG_WORLD_ID
-          : this.worldSaveData.currentWorldId,
-      }),
-    );
+
+    const saveDataForMap = cloneSaveData(this.worldSaveData);
+    const openWorldMap = () => {
+      this.game.scenes.changeScene(
+        new WorldMapScene(this.game, {
+          saveData: cloneSaveData(saveDataForMap),
+          isNewGameSession: this.isNewGameSession,
+          saveManager: this.saveMgr,
+          unlockNotice: this.pendingUnlockNotice,
+          enableDebugWorld: this.enableDebugWorld,
+          initialWorldId: this.isDebugWorldMode
+            ? DEBUG_WORLD_ID
+            : saveDataForMap.currentWorldId,
+        }),
+      );
+    };
+
+    const storyId = this.pendingClearStoryId;
+    if (storyId && !this.isDebugWorldMode) {
+      this.pendingClearStoryId = null;
+      if (!saveDataForMap.viewedStoryIds.includes(storyId)) {
+        saveDataForMap.viewedStoryIds.push(storyId);
+        this.worldSaveData = cloneSaveData(saveDataForMap);
+        this.saveMgr.save(saveDataForMap);
+      }
+      this.game.scenes.changeScene(
+        new StoryScene(this.game, {
+          storyId,
+          onComplete: openWorldMap,
+        }),
+      );
+      return;
+    }
+
+    openWorldMap();
   }
 
   private returnToTitle(): void {

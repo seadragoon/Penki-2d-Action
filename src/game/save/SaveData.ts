@@ -39,6 +39,8 @@ export interface SaveData {
   currentWorldId: string;
   /** マップ上で現在位置しているステージノードID */
   currentStageNodeId: string;
+  /** 視聴済みのストーリーID一覧（例: ['world1-clear']） */
+  viewedStoryIds: string[];
   /** 最終保存タイムスタンプ (epoch ms) */
   updatedAt: number;
 }
@@ -63,6 +65,7 @@ export function createInitialSaveData(now = Date.now()): SaveData {
     unlockedWorldIds: [INITIAL_WORLD_ID],
     currentWorldId: INITIAL_WORLD_ID,
     currentStageNodeId: INITIAL_STAGE_NODE_ID,
+    viewedStoryIds: [],
     updatedAt: now,
   };
 }
@@ -74,6 +77,7 @@ export function cloneSaveData(data: SaveData): SaveData {
     unlockedSpecialSlots: [...data.unlockedSpecialSlots],
     clearedStageIds: [...data.clearedStageIds],
     unlockedWorldIds: [...data.unlockedWorldIds],
+    viewedStoryIds: [...data.viewedStoryIds],
   };
 }
 
@@ -131,6 +135,7 @@ export function sanitizeSaveData(raw: unknown): SaveData | null {
 
   const clearedStageIds = sanitizeStringList(obj.clearedStageIds);
   const unlockedWorldIds = sanitizeStringList(obj.unlockedWorldIds);
+  const viewedStoryIds = sanitizeStringList(obj.viewedStoryIds);
   if (!unlockedWorldIds.includes(INITIAL_WORLD_ID)) {
     unlockedWorldIds.unshift(INITIAL_WORLD_ID);
   }
@@ -164,6 +169,7 @@ export function sanitizeSaveData(raw: unknown): SaveData | null {
     unlockedWorldIds,
     currentWorldId,
     currentStageNodeId,
+    viewedStoryIds,
     updatedAt,
   };
 }

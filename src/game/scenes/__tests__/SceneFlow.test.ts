@@ -11,6 +11,7 @@ import { createInitialSaveData } from '../../save/SaveData';
 import { SaveManager, type StorageLike } from '../../save/SaveManager';
 import { formatPlayTime, GameScene } from '../GameScene';
 import { ResultScene } from '../ResultScene';
+import { StoryScene } from '../StoryScene';
 import { TitleScene } from '../TitleScene';
 import { WorldMapScene } from '../WorldMapScene';
 
@@ -135,7 +136,7 @@ describe('シーン遷移フロー（TitleScene → WorldMapScene → GameScene 
     inp.setVirtualAction(action, false);
   }
 
-  it('本番ビルド・セーブデータ無し時は TitleScene に「はじめから」のみ表示され、WorldMapScene を経由して GameScene を開始する（初回開始時は未保存）', () => {
+  it('本番ビルド・セーブデータ無し時は TitleScene に「はじめから」のみ表示され、オープニング StoryScene → WorldMapScene を経由して GameScene を開始する（初回開始時は未保存）', () => {
     const { game, input: inp, scenes, getControlsVisible } = createMockGame();
     const saveMgr = new SaveManager({ storage: createMemoryStorage() });
 
@@ -146,8 +147,15 @@ describe('シーン遷移フロー（TitleScene → WorldMapScene → GameScene 
     expect(title.selectedMenuOption).toBe('new-game');
     expect(getControlsVisible()).toBe(false);
 
-    // 決定入力で WorldMapScene（ふわふわランド 1-1）へ遷移
+    // 決定入力でオープニング StoryScene へ遷移
     pressAction(inp, scenes, 'confirm');
+    expect(scenes.activeScene).toBeInstanceOf(StoryScene);
+    const openingStory = scenes.activeScene as StoryScene;
+    expect(openingStory.storyId).toBe('opening');
+    expect(getControlsVisible()).toBe(false);
+
+    // ストーリー終了（スキップ）で WorldMapScene（ふわふわランド 1-1）へ遷移
+    openingStory.skip();
     expect(scenes.activeScene).toBeInstanceOf(WorldMapScene);
     const mapScene = scenes.activeScene as WorldMapScene;
     expect(mapScene.activeWorldId).toBe('world-1');
@@ -242,6 +250,8 @@ describe('シーン遷移フロー（TitleScene → WorldMapScene → GameScene 
     const title = new TitleScene(game, 0, saveMgr, true);
     scenes.changeScene(title);
     pressAction(inp, scenes, 'confirm');
+    expect(scenes.activeScene).toBeInstanceOf(StoryScene);
+    (scenes.activeScene as StoryScene).skip();
 
     expect(scenes.activeScene).toBeInstanceOf(WorldMapScene);
     const mapScene = scenes.activeScene as WorldMapScene;
@@ -282,5 +292,55 @@ describe('シーン遷移フロー（TitleScene → WorldMapScene → GameScene 
     pressAction(inp, scenes, 'confirm');
 
     expect(scenes.activeScene).toBeInstanceOf(TitleScene);
+  });
+
+  it('1-5 初回クリア後はクリアムービー（StoryScene）を再生してマップへ戻り、2回目クリア時はスキップされる', () => {
+    const { game, input: inp, scenes } = createMockGame();
+    const saveMgr = new SaveManager({ storage: createMemoryStorage() });
+
+    const preClearSave = createInitialSaveData();
+    preClearSave.clearedStageIds = ['1-1', '1-2', '1-3', '1-4'];
+    preClearSave.currentStageNodeId = '1-5';
+    saveMgr.save(preClearSave);
+
+    // 1-5 を開始してゴール到達
+    const stage15Index = STAGES.findIndex((s) => s.id === '1-5');
+    expect(stage15Index).toBeGreaterThanOrEqual(0);
+    const gameScene = new GameScene(game, stage15Index, {
+      saveData: preClearSave,
+      worldId: 'world-1',
+      stageNodeId: '1-5',
+      isNewGameSession: false,
+      saveManager: saveMgr,
+      enableDebugWorld: false,
+    });
+    scenes.changeScene(gameScene);
+
+    // ゴール到達処理を直接トリガーしてクリアモーダルを開く
+    (gameScene as unknown as { onReachGoal: () => void }).onReachGoal();
+    // クリアモーダルで「マップ2へすすむ ▶」を決定 → world1-clear ストーリーへ遷移
+    pressAction(inp, scenes, 'confirm');
+    expect(scenes.activeScene).toBeInstanceOf(StoryScene);
+    const clearStory = scenes.activeScene as StoryScene;
+    expect(clearStory.storyId).toBe('world1-clear');
+    expect(saveMgr.load()?.viewedStoryIds).toContain('world1-clear');
+
+    // ストーリー終了で WorldMapScene へ遷移
+    clearStory.skip();
+    expect(scenes.activeScene).toBeInstanceOf(WorldMapScene);
+
+    // 2回目の 1-5 クリア時は world1-clear が視聴済みのため直接 WorldMapScene へ戻る
+    const secondRun = new GameScene(game, stage15Index, {
+      saveData: saveMgr.load()!,
+      worldId: 'world-1',
+      stageNodeId: '1-5',
+      isNewGameSession: false,
+      saveManager: saveMgr,
+      enableDebugWorld: false,
+    });
+    scenes.changeScene(secondRun);
+    (secondRun as unknown as { onReachGoal: () => void }).onReachGoal();
+    pressAction(inp, scenes, 'confirm');
+    expect(scenes.activeScene).toBeInstanceOf(WorldMapScene);
   });
 });

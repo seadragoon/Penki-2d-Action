@@ -1,11 +1,12 @@
 import { Assets, type Texture } from 'pixi.js';
 
-/** プレイヤースプライト用テクスチャセット（右向き2枚＋左向き専用2枚） */
+/** プレイヤースプライト用テクスチャセット（右向き2枚＋左向き専用2枚＋正面1枚） */
 export interface PlayerTextures {
   wingDown: Texture;
   wingUp: Texture;
   leftWingDown?: Texture;
   leftWingUp?: Texture;
+  front?: Texture;
 }
 
 let loadedPlayerTextures: PlayerTextures | null = null;
@@ -24,15 +25,17 @@ export async function loadPlayerTextures(): Promise<PlayerTextures> {
   const wingUpUrl = `${baseUrl}assets/player/penki_wing_up.png`;
   const leftWingDownUrl = `${baseUrl}assets/player/penki_left_wing_down.png`;
   const leftWingUpUrl = `${baseUrl}assets/player/penki_left_wing_up.png`;
+  const frontUrl = `${baseUrl}assets/player/penki_front.png`;
 
-  const [wingDown, wingUp, leftWingDown, leftWingUp] = await Promise.all([
+  const [wingDown, wingUp, leftWingDown, leftWingUp, front] = await Promise.all([
     Assets.load<Texture>(wingDownUrl),
     Assets.load<Texture>(wingUpUrl),
     Assets.load<Texture>(leftWingDownUrl),
     Assets.load<Texture>(leftWingUpUrl),
+    Assets.load<Texture>(frontUrl),
   ]);
 
-  loadedPlayerTextures = { wingDown, wingUp, leftWingDown, leftWingUp };
+  loadedPlayerTextures = { wingDown, wingUp, leftWingDown, leftWingUp, front };
   return loadedPlayerTextures;
 }
 

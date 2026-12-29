@@ -10,6 +10,7 @@ import {
 import { createInitialSaveData } from '../save/SaveData';
 import { saveManager as defaultSaveManager, type SaveManager } from '../save/SaveManager';
 import { PopButton } from '../ui/PopButton';
+import { StoryScene } from './StoryScene';
 import { WorldMapScene } from './WorldMapScene';
 
 interface DriftingCloud {
@@ -175,12 +176,20 @@ export class TitleScene extends Scene {
 
   private startNewGame(): void {
     this.game.sound?.playSe('ui-confirm');
+    const initialSave = createInitialSaveData();
     this.game.scenes.changeScene(
-      new WorldMapScene(this.game, {
-        saveData: createInitialSaveData(),
-        isNewGameSession: true,
-        saveManager: this.saveMgr,
-        enableDebugWorld: this.enableDebugWorld,
+      new StoryScene(this.game, {
+        storyId: 'opening',
+        onComplete: () => {
+          this.game.scenes.changeScene(
+            new WorldMapScene(this.game, {
+              saveData: initialSave,
+              isNewGameSession: true,
+              saveManager: this.saveMgr,
+              enableDebugWorld: this.enableDebugWorld,
+            }),
+          );
+        },
       }),
     );
   }
