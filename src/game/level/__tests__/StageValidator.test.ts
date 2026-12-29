@@ -166,9 +166,9 @@ describe('sections 横連結 ＆ StageValidator（自動ステージ品質チェ
     expect(s3Stage.bossArenas?.[0]?.tier).toBe('mid-boss');
     expect(s3Stage.chests?.map((c) => c.contents)).toEqual(['mikan']);
 
-    // 1-4: 縦＋横スクロール（32行）・宝箱(1UP)
+    // 1-4: 縦＋横スクロール（48行・雲海タワー）・宝箱(1UP)
     const s4 = validateTilemapStageJson(WORLD1_STAGE_JSONS[3]!);
-    expect(s4.summary.rows).toBe(32);
+    expect(s4.summary.rows).toBe(48);
     expect(s4.summary.chestContents).toEqual(['doctor-yellow']);
 
     // 1-5: お城・大ボスアリーナあり・宝箱(みかん)
