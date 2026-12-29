@@ -67,6 +67,14 @@ const THEME_DEFAULT_SKY_COLOR: Record<StageThemeId, number> = {
  * - `8` : プレイヤースポーン地点
  * - `9` : ゴール地点
  */
+/** 横方向に連結して1つのステージを構成するセクション単位のグリッド定義 */
+export interface TilemapSectionJson {
+  /** セクションの役割メモ（例: '前半1: スタート＆基本ジャンプ'） */
+  name?: string;
+  /** このセクションの文字グリッド（全セクションで同じ行数に揃える） */
+  grid: readonly string[];
+}
+
 export interface TilemapStageJson {
   id: string;
   name: string;
@@ -76,6 +84,8 @@ export interface TilemapStageJson {
   skyColor?: number | string;
   /** 文字列の行配列で記述する2Dタイルマップ */
   grid?: readonly string[];
+  /** 複数の短い文字グリッドセクションを横方向へ自動連結する形式（AI・人間ともに編集しやすい推奨形式） */
+  sections?: readonly TilemapSectionJson[];
   /** 2次元数値配列で記述するタイルマップ */
   tiles?: readonly (readonly number[])[];
   /** Tiled Map Editor 風の1次元タイル配列＋列数指定 */
@@ -384,15 +394,68 @@ function createEnemySpawnFromCell(
   };
 }
 
-/** 入力フォーマット（grid / tiles / tiledLayer）を統一された2次元セル意味配列に変換する */
-function buildSemanticsMatrix(raw: TilemapStageJson): TileCellSemantics[][] {
+/**
+ * `sections` 配列の各文字グリッドを横方向に連結して1枚の `string[]` へ統合する。
+ * 行数不一致やセクション内の列数ズレがあれば詳細なエラーを投げる。
+ */
+export function composeSectionsToGrid(
+  stageId: string,
+  sections: readonly TilemapSectionJson[],
+): string[] {
+  if (sections.length === 0) {
+    throw new Error(`TilemapLoader [${stageId}]: sections must not be empty.`);
+  }
+
+  const first = sections[0]!;
+  const expectedRows = first.grid.length;
+  if (expectedRows === 0) {
+    throw new Error(`TilemapLoader [${stageId}]: section #0 grid must not be empty.`);
+  }
+
+  const mergedRows: string[] = Array.from({ length: expectedRows }, () => '');
+
+  for (let sIdx = 0; sIdx < sections.length; sIdx++) {
+    const sec = sections[sIdx]!;
+    const secLabel = sec.name ? `section #${sIdx} ("${sec.name}")` : `section #${sIdx}`;
+
+    if (sec.grid.length !== expectedRows) {
+      throw new Error(
+        `TilemapLoader [${stageId}]: ${secLabel} row count (${sec.grid.length}) does not match section #0 (${expectedRows}).`,
+      );
+    }
+
+    const secCols = sec.grid[0]?.length ?? 0;
+    if (secCols === 0) {
+      throw new Error(`TilemapLoader [${stageId}]: ${secLabel} must have at least 1 column.`);
+    }
+
+    for (let r = 0; r < expectedRows; r++) {
+      const line = sec.grid[r]!;
+      if (line.length !== secCols) {
+        throw new Error(
+          `TilemapLoader [${stageId}]: ${secLabel} row ${r} length (${line.length}) does not match row 0 length (${secCols}).`,
+        );
+      }
+      mergedRows[r] += line;
+    }
+  }
+
+  return mergedRows;
+}
+
+/** 入力フォーマット（sections / grid / tiles / tiledLayer）を統一された2次元セル意味配列に変換する */
+export function buildSemanticsMatrix(raw: TilemapStageJson): TileCellSemantics[][] {
   const customLegend = raw.legend ?? {};
 
-  if (raw.grid) {
-    if (raw.grid.length === 0) return [];
-    const expectedCols = raw.grid[0]!.length;
+  const resolvedGrid = raw.sections
+    ? composeSectionsToGrid(raw.id, raw.sections)
+    : raw.grid;
 
-    return raw.grid.map((line, rowIdx) => {
+  if (resolvedGrid) {
+    if (resolvedGrid.length === 0) return [];
+    const expectedCols = resolvedGrid[0]!.length;
+
+    return resolvedGrid.map((line, rowIdx) => {
       if (line.length !== expectedCols) {
         throw new Error(
           `TilemapLoader [${raw.id}]: row ${rowIdx} length (${line.length}) does not match row 0 length (${expectedCols}).`,

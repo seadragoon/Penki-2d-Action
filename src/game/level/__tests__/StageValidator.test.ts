@@ -1,0 +1,133 @@
+import { describe, expect, it } from 'vitest';
+import debugStage1Json from '../data/debug/debug-stage1.json';
+import debugStage2Json from '../data/debug/debug-stage2.json';
+import { validateTilemapStageJson } from '../StageValidator';
+import {
+  composeSectionsToGrid,
+  parseTilemapStage,
+  type TilemapStageJson,
+} from '../TilemapLoader';
+
+describe('sections 横連結 ＆ StageValidator（自動ステージ品質チェック）', () => {
+  it('sections 配列を横連結して StageData を生成でき、境界をまたぐ地面も1つに結合される', () => {
+    const raw: TilemapStageJson = {
+      id: 'sec-test-1',
+      name: 'セクション結合テスト',
+      tileSize: 40,
+      legend: {
+        '1': { type: 'chest', contents: 'mikan' },
+        '2': { type: 'chest', contents: 'doctor-yellow' },
+      },
+      sections: [
+        {
+          name: '前半',
+          grid: [
+            '..........',
+            '....1.....',
+            '...===....',
+            '.P..K..W..',
+            '##########',
+          ],
+        },
+        {
+          name: '後半',
+          grid: [
+            '..........',
+            '.....2....',
+            '....===...',
+            '..M..K..G.',
+            '##########',
+          ],
+        },
+      ],
+    };
+
+    const merged = composeSectionsToGrid(raw.id, raw.sections!);
+    expect(merged).toHaveLength(5);
+    expect(merged[0]).toHaveLength(20);
+
+    const stage = parseTilemapStage(raw);
+    expect(stage.width).toBe(20 * 40);
+    expect(stage.height).toBe(5 * 40);
+    // 連結された最下行 20 マスの '#' が1つの大きな ground に結合される
+    const grounds = stage.platforms.filter((p) => p.kind === 'ground');
+    expect(grounds).toHaveLength(1);
+    expect(grounds[0]?.width).toBe(20 * 40);
+    expect(stage.chests?.map((c) => c.contents)).toEqual(['mikan', 'doctor-yellow']);
+
+    // マップ1相当のルール（剣・唐辛子禁止、ケーキ2個）でバリデーション通過
+    const result = validateTilemapStageJson(raw, {
+      forbiddenItems: ['sword', 'chili'],
+      minCakes: 2,
+      maxCakes: 2,
+    });
+    expect(result.valid).toBe(true);
+    expect(result.errors).toEqual([]);
+    expect(result.summary.sectionCount).toBe(2);
+    expect(result.summary.itemCounts.cake).toBe(2);
+  });
+
+  it('セクション間の行数不一致や列数ズレを検知する', () => {
+    const mismatchedRows: TilemapStageJson = {
+      id: 'bad-rows',
+      name: '行数ズレ',
+      sections: [
+        { name: '前半', grid: ['.....', '.P...', '#####'] },
+        { name: '後半', grid: ['..G..', '#####'] },
+      ],
+    };
+    const rowRes = validateTilemapStageJson(mismatchedRows);
+    expect(rowRes.valid).toBe(false);
+    expect(rowRes.errors[0]).toContain('row count');
+
+    const mismatchedCols: TilemapStageJson = {
+      id: 'bad-cols',
+      name: '列数ズレ',
+      sections: [
+        { name: '前半', grid: ['.....', '.P....', '#####'] },
+        { name: '後半', grid: ['.....', '..G..', '#####'] },
+      ],
+    };
+    const colRes = validateTilemapStageJson(mismatchedCols);
+    expect(colRes.valid).toBe(false);
+    expect(colRes.errors[0]).toContain('length');
+  });
+
+  it('空中浮遊ミス（トゲ・地上敵・宝箱・チェックポイント）と禁止アイテム混入を自動検知する', () => {
+    const badStage: TilemapStageJson = {
+      id: 'bad-placement',
+      name: '配置ミス検証',
+      sections: [
+        {
+          name: 'ミス詰め合わせ',
+          grid: [
+            '..^..W..T..M..',
+            '..............',
+            '.P....S....G..',
+            '##############',
+          ],
+        },
+      ],
+    };
+
+    const res = validateTilemapStageJson(badStage, {
+      forbiddenItems: ['sword', 'chili'],
+      minCakes: 2,
+    });
+
+    expect(res.valid).toBe(false);
+    expect(res.errors.some((e) => e.includes('トゲ'))).toBe(true);
+    expect(res.errors.some((e) => e.includes('地上敵'))).toBe(true);
+    expect(res.errors.some((e) => e.includes('宝箱'))).toBe(true);
+    expect(res.errors.some((e) => e.includes('チェックポイント'))).toBe(true);
+    expect(res.errors.some((e) => e.includes('禁止アイテム "sword"'))).toBe(true);
+    expect(res.errors.some((e) => e.includes('ケーキの数が不足'))).toBe(true);
+  });
+
+  it('既存の退避デバッグステージ2種が基本構造チェックを通過する', () => {
+    const res1 = validateTilemapStageJson(debugStage1Json as TilemapStageJson);
+    const res2 = validateTilemapStageJson(debugStage2Json as TilemapStageJson);
+    expect(res1.valid).toBe(true);
+    expect(res2.valid).toBe(true);
+  });
+});

@@ -50,6 +50,8 @@
 WebGameProject/
 ├── agents.md                 # AIエージェント向け設計・開発規約（本ファイル）
 ├── implementation_plan.md    # プロジェクト実装計画書
+├── stage_design_guide.md     # ステージ実装方針・ワールド／ステージ別コンセプト設計ガイド
+├── items_guide.md            # アイテム一覧・効果・ステージ配置ガイドライン
 ├── index.html                # エントリーHTML
 ├── package.json
 ├── tsconfig.json
@@ -76,3 +78,7 @@ WebGameProject/
 1. 変更を加えた際は `npm run typecheck`（`tsc --noEmit`）、`npm test`（`vitest run`）、および `npm run build` で型エラー・テスト失敗・ビルドエラーがないことを必ず検証する。
 2. 物理演算・ステートマシン・マップローダー・当たり判定などのコアロジックを追加・変更した際は、`src/**/__tests__/*.test.ts` に対応する単体テストを追加・更新して回帰（デグレ）を防止する。
 3. 機能追加は段階的（スモールステップ）に行い、まずは `Graphics` による仮図形でアクションの手触りと当たり判定を完成させてからスプライト等のアセットを適用する。
+4. **ステージの新規作成・改変ルール（必須）**:
+   - ステージ JSON を作成・編集する前に、必ず `stage_design_guide.md`（ワールド／ステージのコンセプト・見せ場ゾーン・物理到達目安）と `items_guide.md`（アイテム効果・解禁ワールド・配置ルール）を参照する。
+   - 新規ステージの追加や既存ステージの構成・コンセプト変更を行う場合は、**先に `stage_design_guide.md` の該当箇所を計画・更新してから** ステージ JSON（`sections` 形式推奨）を作成・改変する。
+   - ステージ追加・改変後は必ず `StageValidator`（`validateTilemapStageJson`）による自動チェックテストを通過させ、列ズレ・空中浮遊・禁止アイテム混入・ケーキ個数逸脱がないことを検証する。
