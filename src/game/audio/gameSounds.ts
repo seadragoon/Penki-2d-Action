@@ -30,6 +30,7 @@ export type GameSeId =
   | 'chest-open'
   | 'enemy-hit'
   | 'enemy-defeat'
+  | 'enemy-shoot'
   | 'player-hurt'
   | 'heal'
   | 'powerup'
@@ -277,6 +278,16 @@ export function registerDefaultGameSounds(soundManager: SoundManager): void {
     synthesizeWav(0.24, [
       { startSec: 0, durationSec: 0.09, freqStart: 523.25, freqEnd: 659.25, wave: 'triangle', gain: 0.52 },
       { startSec: 0.08, durationSec: 0.15, freqStart: 783.99, freqEnd: 1046.5, wave: 'sine', gain: 0.55 },
+    ]),
+  );
+
+  // 5b. 敵ショット発射（ポポン♪ 軽快なエネルギー弾発射音）
+  soundManager.registerBuffer(
+    'enemy-shoot',
+    'se',
+    synthesizeWav(0.16, [
+      { startSec: 0, durationSec: 0.06, freqStart: 420, freqEnd: 740, wave: 'triangle', gain: 0.34 },
+      { startSec: 0.03, durationSec: 0.11, freqStart: 620, freqEnd: 310, wave: 'sine', gain: 0.3 },
     ]),
   );
 

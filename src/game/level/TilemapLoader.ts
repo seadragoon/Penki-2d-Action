@@ -46,6 +46,9 @@ const THEME_DEFAULT_SKY_COLOR: Record<StageThemeId, number> = {
  * - `W` : 往復パトロール型の敵 (`patrol`)
  * - `J` : ジャンプ型の敵 (`jumper`)
  * - `F` : サイン波飛行型の敵 (`flyer`)
+ * - `X` : トゲかぶり型の敵 (`spiky` — 踏みつけ無効)
+ * - `R` : 遠距離ショット型の敵 (`shooter`)
+ * - `L` : 群れ・ミニ系の敵 (`mini`)
  * - `^` : トゲ（ダメージ床 `spike`、横隣接タイルは自動結合）
  * - `H` : 横移動リフト (`movingPlatform` 水平往復)
  * - `V` : 縦移動リフト (`movingPlatform` 上下往復)
@@ -170,6 +173,9 @@ const DEFAULT_CHAR_LEGEND: Record<string, TileCellSemantics> = {
   W: { type: 'enemy', kind: 'patrol' },
   J: { type: 'enemy', kind: 'jumper' },
   F: { type: 'enemy', kind: 'flyer' },
+  X: { type: 'enemy', kind: 'spiky' },
+  R: { type: 'enemy', kind: 'shooter' },
+  L: { type: 'enemy', kind: 'mini' },
   '^': { type: 'spike' },
   H: { type: 'movingPlatform', axis: 'horizontal' },
   V: { type: 'movingPlatform', axis: 'vertical' },
@@ -193,6 +199,9 @@ const DEFAULT_NUMBER_LEGEND: Record<number, TileCellSemantics> = {
   7: { type: 'enemy', kind: 'flyer' },
   8: { type: 'spawn' },
   9: { type: 'goal' },
+  10: { type: 'enemy', kind: 'spiky' },
+  11: { type: 'enemy', kind: 'shooter' },
+  12: { type: 'enemy', kind: 'mini' },
 };
 
 /**
@@ -512,7 +521,13 @@ function createEnemySpawnFromCell(
         ? ENEMY_CONFIG.midBoss
         : kind === 'jumper'
           ? ENEMY_CONFIG.jumper
-          : ENEMY_CONFIG.patrol;
+          : kind === 'spiky'
+            ? ENEMY_CONFIG.spiky
+            : kind === 'shooter'
+              ? ENEMY_CONFIG.shooter
+              : kind === 'mini'
+                ? ENEMY_CONFIG.mini
+                : ENEMY_CONFIG.patrol;
   return {
     kind,
     x: Math.round(col * tileSize + (tileSize - size.width) * 0.5),

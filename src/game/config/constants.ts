@@ -265,7 +265,43 @@ export const ENEMY_CONFIG = {
     waveAngularSpeed: 3.4,
   },
 
-  /** 4. 中ボス (MidBossEnemy): 突進＆大ジャンプの分かりやすい攻撃サイクル */
+  /** 4. トゲかぶり型（マップ2〜：踏みつけ無効のゆっくりパトロール） */
+  spiky: {
+    width: 38,
+    height: 34,
+    hp: 2,
+    moveSpeed: 75,
+  },
+
+  /** 5. 遠距離ショット型（マップ2〜：定点からプレイヤー方向へ直線弾を発射） */
+  shooter: {
+    width: 38,
+    height: 40,
+    hp: 2,
+    /** 弾の発射間隔（予備動作時間を含む合計秒数） */
+    fireInterval: 2.3,
+    /** 発射直前の膨らみ＆発光予備動作時間 (秒) */
+    telegraphDuration: 0.45,
+    /** 発射する弾の速度 (px/s) */
+    projectileSpeed: 220,
+    /** 発射する弾の最大射程 (px) */
+    projectileRange: 560,
+    /** 発射する弾の当たり判定サイズ (px) */
+    projectileSize: 16,
+    /** プレイヤーを検知して発射を開始する水平・垂直距離 (px) */
+    detectRangeX: 580,
+    detectRangeY: 360,
+  },
+
+  /** 6. 群れ・ミニ系（マップ2〜：小柄でHP1・素早くちょこちょこ往復） */
+  mini: {
+    width: 24,
+    height: 22,
+    hp: 1,
+    moveSpeed: 125,
+  },
+
+  /** 7. 中ボス (MidBossEnemy): 突進＆大ジャンプの分かりやすい攻撃サイクル */
   midBoss: {
     width: 68,
     height: 66,
@@ -415,6 +451,9 @@ export const SCORE_CONFIG = {
     patrol: 100,
     flyer: 150,
     jumper: 200,
+    spiky: 150,
+    shooter: 200,
+    mini: 50,
     'mid-boss': 800,
     boss: 2000,
   },

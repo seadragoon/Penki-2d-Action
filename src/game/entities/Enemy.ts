@@ -9,7 +9,15 @@ import { ENEMY_CONFIG } from '../config/constants';
 import type { IEnemyVisual } from './EnemyVisual';
 
 /** 敵キャラクターの行動タイプ識別子 */
-export type EnemyKind = 'patrol' | 'jumper' | 'flyer' | 'mid-boss' | 'boss';
+export type EnemyKind =
+  | 'patrol'
+  | 'jumper'
+  | 'flyer'
+  | 'spiky'
+  | 'shooter'
+  | 'mini'
+  | 'mid-boss'
+  | 'boss';
 
 /** 敵更新時に必要に応じて参照できるコンテキスト（プレイヤー座標・トゲ等の危険地帯矩形・ボスアリーナ範囲） */
 export interface EnemyUpdateContext {
@@ -32,6 +40,8 @@ export interface EnemyBaseParams {
   maxHp: number;
   initialFacing?: 1 | -1;
   contactDamage?: number;
+  /** true の場合、上から踏みつけできず接触ダメージとなる（トゲかぶり敵など） */
+  stompImmune?: boolean;
   visual: IEnemyVisual;
 }
 
@@ -62,10 +72,11 @@ export abstract class Enemy {
   public grounded = false;
   public facing: 1 | -1;
 
-  /** HP・接触ダメージ */
+  /** HP・接触ダメージ・踏みつけ耐性 */
   public readonly maxHp: number;
   public hp: number;
   public readonly contactDamage: number;
+  public readonly isStompImmune: boolean;
 
   /** リトライ時の初期スポーン情報 */
   protected readonly spawnX: number;
@@ -102,6 +113,7 @@ export abstract class Enemy {
     this.initialFacing = params.initialFacing ?? -1;
     this.facing = this.initialFacing;
     this.contactDamage = params.contactDamage ?? ENEMY_CONFIG.contactDamage;
+    this.isStompImmune = params.stompImmune ?? false;
 
     this.contactHitbox = createHitbox({
       instanceId: `${this.entityId}-contact`,

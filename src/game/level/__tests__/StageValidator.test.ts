@@ -177,4 +177,55 @@ describe('sections 横連結 ＆ StageValidator（自動ステージ品質チェ
     expect(s5Stage.bossArenas?.[0]?.tier).toBe('boss');
     expect(s5Stage.chests?.map((c) => c.contents)).toEqual(['mikan']);
   });
+
+  it('マップ2新敵記号（X: spiky / R: shooter / L: mini）を正しく読み込み、空中浮遊を自動検知する', () => {
+    const validW2: TilemapStageJson = {
+      id: 'w2-enemy-test',
+      name: 'マップ2新敵テスト',
+      tileSize: 40,
+      sections: [
+        {
+          name: '新敵配置',
+          grid: [
+            '................',
+            '.P..X..R..LLL.G.',
+            '################',
+          ],
+        },
+      ],
+    };
+
+    const stage = parseTilemapStage(validW2);
+    expect(stage.enemies?.map((e) => e.kind)).toEqual([
+      'spiky',
+      'shooter',
+      'mini',
+      'mini',
+      'mini',
+    ]);
+    const validRes = validateTilemapStageJson(validW2);
+    expect(validRes.valid).toBe(true);
+
+    // 空中浮遊させた場合は3種ともエラーになる
+    const floatingW2: TilemapStageJson = {
+      id: 'w2-floating-test',
+      name: 'マップ2新敵空中浮遊テスト',
+      sections: [
+        {
+          name: '空中配置ミス',
+          grid: [
+            '...X...R...L....',
+            '................',
+            '.P............G.',
+            '################',
+          ],
+        },
+      ],
+    };
+    const invalidRes = validateTilemapStageJson(floatingW2);
+    expect(invalidRes.valid).toBe(false);
+    expect(invalidRes.errors.some((e) => e.includes('spiky'))).toBe(true);
+    expect(invalidRes.errors.some((e) => e.includes('shooter'))).toBe(true);
+    expect(invalidRes.errors.some((e) => e.includes('mini'))).toBe(true);
+  });
 });

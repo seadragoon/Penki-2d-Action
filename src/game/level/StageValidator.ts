@@ -120,7 +120,14 @@ export function validateTilemapStageJson(
         if (requireGroundedSpikes && !isSupportCell(below)) {
           errors.push(`[${raw.id}] トゲ(^)の真下に足場がありません (row=${r}, col=${c})`);
         }
-      } else if (cell.type === 'enemy' && (cell.kind === 'patrol' || cell.kind === 'jumper')) {
+      } else if (
+        cell.type === 'enemy' &&
+        (cell.kind === 'patrol' ||
+          cell.kind === 'jumper' ||
+          cell.kind === 'spiky' ||
+          cell.kind === 'shooter' ||
+          cell.kind === 'mini')
+      ) {
         if (requireGroundedGroundEnemies && !isSupportCell(below)) {
           errors.push(
             `[${raw.id}] 地上敵(${cell.kind})の真下に足場がありません (row=${r}, col=${c})`,

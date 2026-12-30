@@ -3,7 +3,16 @@ import { describe, expect, it } from 'vitest';
 import { intersectsAABB, type Rect } from '../../../engine/physics/AABB';
 import { createHitbox, resolveCombatHits } from '../../../engine/physics/Combat';
 import { ENEMY_CONFIG } from '../../config/constants';
-import { createEnemy, FlyerEnemy, JumperEnemy, PatrolEnemy } from '../EnemyTypes';
+import { EnemyProjectile } from '../EnemyProjectile';
+import {
+  createEnemy,
+  FlyerEnemy,
+  JumperEnemy,
+  MiniEnemy,
+  PatrolEnemy,
+  ShooterEnemy,
+  SpikyEnemy,
+} from '../EnemyTypes';
 import type { EnemyVisualState, IEnemyVisual } from '../EnemyVisual';
 
 class StubEnemyVisual implements IEnemyVisual {
@@ -241,5 +250,142 @@ describe('敵キャラクター基盤（PatrolEnemy / JumperEnemy / FlyerEnemy /
     }
     expect(jumper.facing).toBe(1);
     expect(jumper.x).toBeGreaterThan(280);
+  });
+
+  it('SpikyEnemy（トゲかぶり）: 踏みつけ無効フラグを持ち、足場上で崖・壁を検知して往復パトロールする', () => {
+    const island: Rect = { x: 100, y: 300, width: 140, height: 40 };
+    const visual = new StubEnemyVisual();
+    const spiky = createEnemy(
+      'spiky-1',
+      {
+        kind: 'spiky',
+        x: 150,
+        y: 300 - ENEMY_CONFIG.spiky.height,
+        initialFacing: -1,
+      },
+      visual,
+    );
+
+    expect(spiky).toBeInstanceOf(SpikyEnemy);
+    expect(spiky.isStompImmune).toBe(true);
+    expect(spiky.hp).toBe(ENEMY_CONFIG.spiky.hp);
+
+    for (let i = 0; i < 75; i++) {
+      spiky.fixedUpdate(DT, [island]);
+    }
+    expect(spiky.grounded).toBe(true);
+    expect(spiky.facing).toBe(1);
+    expect(spiky.x).toBeGreaterThanOrEqual(island.x - 4);
+
+    // 剣や通常攻撃（横からのHitbox）では通常通りダメージが入る
+    expect(spiky.takeDamage(1, 1)).toBe(true);
+    expect(spiky.hp).toBe(ENEMY_CONFIG.spiky.hp - 1);
+  });
+
+  it('ShooterEnemy（遠距離ショット）と EnemyProjectile: 索敵・予備動作後に弾を発射し、壁や射程で消滅する', () => {
+    const floor: Rect = { x: 0, y: 400, width: 900, height: 60 };
+    const visual = new StubEnemyVisual();
+    const shooter = new ShooterEnemy('shooter-1', {
+      x: 400,
+      y: 400 - ENEMY_CONFIG.shooter.height,
+      initialFacing: -1,
+      fireInterval: 1.0,
+      projectileSpeed: 240,
+      projectileRange: 200,
+      detectRangeX: 500,
+      visual,
+    });
+
+    // プレイヤーが索敵範囲外にいる間は発射しない
+    for (let i = 0; i < 80; i++) {
+      shooter.fixedUpdate(DT, [floor], [], { playerCenterX: 1200, playerCenterY: 380 });
+      expect(shooter.consumePendingProjectile()).toBeNull();
+    }
+
+    // プレイヤーが右側（x=600）に入ると右を向き、予備動作（actionParam > 0）を経て弾を発射する
+    let sawTelegraph = false;
+    let fired = null;
+    for (let i = 0; i < 75; i++) {
+      shooter.fixedUpdate(DT, [floor], [], { playerCenterX: 600, playerCenterY: 380 });
+      if ((visual.lastState?.actionParam ?? 0) > 0) {
+        sawTelegraph = true;
+      }
+      const req = shooter.consumePendingProjectile();
+      if (req) {
+        fired = req;
+        break;
+      }
+    }
+
+    expect(shooter.facing).toBe(1);
+    expect(sawTelegraph).toBe(true);
+    expect(fired).not.toBeNull();
+    expect(fired!.direction).toBe(1);
+
+    // EnemyProjectile の飛行・射程限界消滅・壁衝突消滅を確認
+    const proj1 = new EnemyProjectile({
+      id: 'test-proj-1',
+      x: fired!.x,
+      y: fired!.y,
+      direction: fired!.direction,
+      speed: fired!.speed,
+      maxRange: fired!.maxRange,
+    });
+    expect(proj1.isAlive).toBe(true);
+    expect(proj1.hitbox.faction).toBe('enemy');
+    expect(proj1.hitbox.skillId).toBe('enemy-projectile');
+
+    // 約0.9秒（216px > maxRange 200px）で射程限界消滅する
+    for (let i = 0; i < 55; i++) {
+      proj1.fixedUpdate(DT, []);
+    }
+    expect(proj1.isAlive).toBe(false);
+
+    // ソリッド壁に衝突すると即座に消滅する
+    const wall: Rect = { x: fired!.x + 40, y: 300, width: 40, height: 100 };
+    const proj2 = new EnemyProjectile({
+      id: 'test-proj-2',
+      x: fired!.x,
+      y: fired!.y,
+      direction: 1,
+      speed: 240,
+      maxRange: 500,
+    });
+    for (let i = 0; i < 15; i++) {
+      proj2.fixedUpdate(DT, [wall]);
+    }
+    expect(proj2.isAlive).toBe(false);
+  });
+
+  it('MiniEnemy（群れ・ミニ系）: 小柄・HP1で素早く往復し、1撃で撃破できる', () => {
+    const island: Rect = { x: 100, y: 300, width: 120, height: 40 };
+    const visual = new StubEnemyVisual();
+    const mini = createEnemy(
+      'mini-1',
+      {
+        kind: 'mini',
+        x: 150,
+        y: 300 - ENEMY_CONFIG.mini.height,
+        initialFacing: -1,
+      },
+      visual,
+    );
+
+    expect(mini).toBeInstanceOf(MiniEnemy);
+    expect(mini.hp).toBe(1);
+    expect(mini.isStompImmune).toBe(false);
+    expect(mini.width).toBe(ENEMY_CONFIG.mini.width);
+    expect(mini.height).toBe(ENEMY_CONFIG.mini.height);
+
+    for (let i = 0; i < 50; i++) {
+      mini.fixedUpdate(DT, [island]);
+    }
+    expect(mini.grounded).toBe(true);
+    expect(mini.facing).toBe(1);
+
+    // HP 1 なので1撃で撃破遷移する
+    expect(mini.takeDamage(1, 1)).toBe(true);
+    expect(mini.isDefeated).toBe(true);
+    expect(mini.isAlive).toBe(false);
   });
 });

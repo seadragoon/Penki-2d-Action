@@ -254,6 +254,269 @@ export class FlyerEnemyVisual implements IEnemyVisual {
 }
 
 /**
+ * 4. トゲかぶり型の仮グラフィック（頭と背中に鋭い黄色トゲを並べた森のイガグリ亀モンスター）
+ * - ひと目で「上から踏んではダメ！」と分かるシルエット
+ */
+export class SpikyEnemyVisual implements IEnemyVisual {
+  public readonly view = new Container();
+
+  private readonly shadow = new Graphics();
+  private readonly bodyRoot = new Container();
+  private readonly leftFoot = new Graphics();
+  private readonly rightFoot = new Graphics();
+  private readonly body = new Graphics();
+  private readonly hurtOverlay = new Graphics();
+
+  private walkPhase = 0;
+
+  constructor() {
+    this.shadow.ellipse(0, -1, 16, 4.5).fill({ color: 0x0f172a, alpha: 0.24 });
+
+    this.leftFoot.roundRect(-5, -3, 10, 6, 3).fill(0x78350f);
+    this.leftFoot.position.set(-8, -3);
+
+    this.rightFoot.roundRect(-5, -3, 10, 6, 3).fill(0x92400e);
+    this.rightFoot.position.set(8, -3);
+
+    // 鋭いトゲ（背中〜頭部に3本＋サイドトゲ）＋こげ茶＆オレンジの硬い甲羅＋赤い怒り目
+    this.body
+      // 左・中央・右の上向きトゲ
+      .poly([-14, -22, -18, -35, -6, -26])
+      .fill(0xfef08a)
+      .stroke({ color: 0x92400e, width: 1.8 })
+      .poly([-5, -27, 0, -40, 5, -27])
+      .fill(0xfef08a)
+      .stroke({ color: 0x92400e, width: 1.8 })
+      .poly([6, -26, 17, -35, 14, -22])
+      .fill(0xfef08a)
+      .stroke({ color: 0x92400e, width: 1.8 })
+      // 甲羅ボディ
+      .roundRect(-18, -28, 36, 24, 11)
+      .fill(0xb45309)
+      .stroke({ color: 0x78350f, width: 2.2 })
+      // 甲羅の横ライン装飾
+      .roundRect(-15, -13, 30, 7, 3.5)
+      .fill({ color: 0xfde68a, alpha: 0.75 })
+      // 怒り目
+      .circle(8, -19, 4.2)
+      .fill(0xffffff)
+      .circle(9.4, -19, 2.2)
+      .fill(0xdc2626)
+      .poly([3, -24, 13, -21.5, 13, -24])
+      .fill(0x451a03);
+
+    this.hurtOverlay
+      .roundRect(-18, -28, 36, 24, 11)
+      .fill({ color: 0xffffff, alpha: 0.8 });
+    this.hurtOverlay.visible = false;
+
+    this.bodyRoot.addChild(this.leftFoot, this.rightFoot, this.body, this.hurtOverlay);
+    this.view.addChild(this.shadow, this.bodyRoot);
+  }
+
+  public update(state: EnemyVisualState, dt: number): void {
+    if (applyDefeatAnimation(this.view, this.bodyRoot, this.shadow, state.defeatProgress)) {
+      this.hurtOverlay.visible = true;
+      return;
+    }
+
+    this.hurtOverlay.visible = state.isHurtFlashing;
+
+    const moving = Math.abs(state.vx) > 5;
+    if (moving && state.grounded) {
+      this.walkPhase += dt * 9.5;
+    } else {
+      this.walkPhase = 0;
+    }
+
+    const swing = Math.sin(this.walkPhase) * 3.8;
+    const bob = -Math.abs(Math.sin(this.walkPhase)) * 1.8;
+
+    this.leftFoot.position.set(-8 - swing, -3);
+    this.rightFoot.position.set(8 + swing, -3);
+    this.body.position.y = bob;
+    this.hurtOverlay.position.y = bob;
+
+    this.bodyRoot.scale.set(state.facing, 1);
+    this.bodyRoot.rotation = Math.sin(this.walkPhase) * 0.04 * state.facing;
+    this.shadow.visible = state.grounded;
+  }
+}
+
+/**
+ * 5. 遠距離ショット型の仮グラフィック（森のツボミ砲台モンスター）
+ * - 発射直前の予備動作（actionParam: 0 ~ 1）で頭が膨らみ、砲口が明るく光る
+ */
+export class ShooterEnemyVisual implements IEnemyVisual {
+  public readonly view = new Container();
+
+  private readonly shadow = new Graphics();
+  private readonly bodyRoot = new Container();
+  private readonly baseLeaves = new Graphics();
+  private readonly head = new Graphics();
+  private readonly muzzleGlow = new Graphics();
+  private readonly hurtOverlay = new Graphics();
+
+  private idlePhase = 0;
+
+  constructor() {
+    this.shadow.ellipse(0, -1, 17, 4.5).fill({ color: 0x0f172a, alpha: 0.24 });
+
+    // 足元の葉っぱ台座
+    this.baseLeaves
+      .ellipse(-10, -6, 11, 5.5)
+      .fill(0x15803d)
+      .stroke({ color: 0x14532d, width: 1.6 })
+      .ellipse(10, -6, 11, 5.5)
+      .fill(0x16a34a)
+      .stroke({ color: 0x14532d, width: 1.6 })
+      .roundRect(-8, -17, 16, 14, 5)
+      .fill(0x22c55e)
+      .stroke({ color: 0x14532d, width: 1.8 });
+
+    // 丸いツボミ頭部＋突き出た砲口＋つぶらな瞳
+    this.head
+      .circle(-2, -27, 14)
+      .fill(0x0d9488)
+      .stroke({ color: 0x115e59, width: 2 })
+      // 前方の砲口ノズル
+      .roundRect(7, -33, 13, 12, 4)
+      .fill(0x14b8a6)
+      .stroke({ color: 0x115e59, width: 2 })
+      .ellipse(19, -27, 3.5, 5.5)
+      .fill(0x4c0519)
+      // 頭頂のピンク花びらアクセント
+      .poly([-8, -39, -2, -46, 3, -39])
+      .fill(0xf472b6)
+      .stroke({ color: 0xbe185d, width: 1.5 })
+      // 目
+      .circle(2, -29, 3.8)
+      .fill(0xffffff)
+      .circle(3.3, -29, 1.9)
+      .fill(0x0f172a);
+
+    // 発射直前のチャージ発光オーラ
+    this.muzzleGlow
+      .circle(19, -27, 8)
+      .fill({ color: 0xf43f5e, alpha: 0.55 })
+      .circle(19, -27, 4.5)
+      .fill({ color: 0xfef08a, alpha: 0.92 });
+    this.muzzleGlow.visible = false;
+
+    this.hurtOverlay
+      .circle(-2, -27, 14)
+      .fill({ color: 0xffffff, alpha: 0.8 });
+    this.hurtOverlay.visible = false;
+
+    this.bodyRoot.addChild(
+      this.baseLeaves,
+      this.head,
+      this.muzzleGlow,
+      this.hurtOverlay,
+    );
+    this.view.addChild(this.shadow, this.bodyRoot);
+  }
+
+  public update(state: EnemyVisualState, dt: number): void {
+    if (applyDefeatAnimation(this.view, this.bodyRoot, this.shadow, state.defeatProgress)) {
+      this.hurtOverlay.visible = true;
+      this.muzzleGlow.visible = false;
+      return;
+    }
+
+    this.hurtOverlay.visible = state.isHurtFlashing;
+    this.idlePhase += dt * 4.5;
+
+    const charge = Math.max(0, Math.min(1, state.actionParam ?? 0));
+    const sway = Math.sin(this.idlePhase) * 1.4;
+    const scaleX = 1 + charge * 0.16;
+    const scaleY = 1 - charge * 0.1 + Math.sin(this.idlePhase) * 0.03;
+
+    this.head.position.set(0, sway);
+    this.hurtOverlay.position.set(0, sway);
+    this.muzzleGlow.position.set(0, sway);
+    this.muzzleGlow.visible = charge > 0.05;
+    if (this.muzzleGlow.visible) {
+      const glowScale = 0.55 + charge * 0.75 + Math.sin(this.idlePhase * 8) * 0.1;
+      this.muzzleGlow.scale.set(glowScale);
+      this.muzzleGlow.alpha = 0.45 + charge * 0.55;
+    }
+
+    this.bodyRoot.scale.set(state.facing * scaleX, scaleY);
+    this.bodyRoot.rotation = 0;
+    this.shadow.visible = state.grounded;
+  }
+}
+
+/**
+ * 6. 群れ・ミニ系の仮グラフィック（葉っぱちょんまげの小さなぷるぷるスライム）
+ */
+export class MiniEnemyVisual implements IEnemyVisual {
+  public readonly view = new Container();
+
+  private readonly shadow = new Graphics();
+  private readonly bodyRoot = new Container();
+  private readonly body = new Graphics();
+  private readonly hurtOverlay = new Graphics();
+
+  private hopPhase = 0;
+
+  constructor() {
+    this.shadow.ellipse(0, -1, 10, 3).fill({ color: 0x0f172a, alpha: 0.2 });
+
+    // ちょこんと葉っぱ＋ぷっくり小柄なライムスライム＋くりくり目
+    this.body
+      .poly([0, -21, -5, -28, 3, -25])
+      .fill(0x4ade80)
+      .stroke({ color: 0x15803d, width: 1.4 })
+      .roundRect(-12, -21, 24, 20, 10)
+      .fill(0x84cc16)
+      .stroke({ color: 0x3f6212, width: 1.8 })
+      .ellipse(-2, -14, 5, 3)
+      .fill({ color: 0xecfccb, alpha: 0.75 })
+      .circle(4.5, -12, 3.1)
+      .fill(0xffffff)
+      .circle(5.5, -12, 1.6)
+      .fill(0x1e293b);
+
+    this.hurtOverlay
+      .roundRect(-12, -21, 24, 20, 10)
+      .fill({ color: 0xffffff, alpha: 0.82 });
+    this.hurtOverlay.visible = false;
+
+    this.bodyRoot.addChild(this.body, this.hurtOverlay);
+    this.view.addChild(this.shadow, this.bodyRoot);
+  }
+
+  public update(state: EnemyVisualState, dt: number): void {
+    if (applyDefeatAnimation(this.view, this.bodyRoot, this.shadow, state.defeatProgress)) {
+      this.hurtOverlay.visible = true;
+      return;
+    }
+
+    this.hurtOverlay.visible = state.isHurtFlashing;
+
+    const moving = Math.abs(state.vx) > 5;
+    if (moving && state.grounded) {
+      this.hopPhase += dt * 16;
+    } else {
+      this.hopPhase += dt * 6;
+    }
+
+    const bounce = Math.abs(Math.sin(this.hopPhase));
+    const liftY = moving && state.grounded ? -bounce * 4.5 : 0;
+    const stretchY = 1 + (bounce - 0.5) * 0.22;
+    const squashX = 1 - (bounce - 0.5) * 0.18;
+
+    this.body.position.y = liftY;
+    this.hurtOverlay.position.y = liftY;
+    this.bodyRoot.scale.set(state.facing * squashX, stretchY);
+    this.bodyRoot.rotation = 0;
+    this.shadow.visible = state.grounded;
+  }
+}
+
+/**
  * 撃破時の共通ポップ＆フェードアウト演出を適用する。
  * 撃破演出中の場合は true を返す。
  */

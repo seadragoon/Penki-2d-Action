@@ -16,13 +16,26 @@ import {
 import {
   FlyerEnemyVisual,
   JumperEnemyVisual,
+  MiniEnemyVisual,
   PatrolEnemyVisual,
+  ShooterEnemyVisual,
+  SpikyEnemyVisual,
   type IEnemyVisual,
 } from './EnemyVisual';
 
+/** 遠距離ショット型エネミーから GameScene へ渡す弾発射リクエスト */
+export interface PendingEnemyProjectile {
+  readonly x: number;
+  readonly y: number;
+  readonly direction: 1 | -1;
+  readonly speed: number;
+  readonly maxRange: number;
+  readonly damage: number;
+}
+
 /** ステージデータやテストから敵を生成するための共通スポーン設定 */
 export interface EnemySpawnData {
-  /** 敵の行動タイプ ('patrol': 往復パトロール, 'jumper': ジャンプ, 'flyer': サイン波飛行) */
+  /** 敵の行動タイプ */
   kind: EnemyKind;
   /** スポーンAABB左上X座標 (px) */
   x: number;
@@ -48,6 +61,14 @@ export interface EnemySpawnData {
   waveAngularSpeed?: number;
   /** サイン波の初期位相 (rad, flyer用) */
   initialPhase?: number;
+  /** 弾の発射間隔の上書き (秒, shooter用) */
+  fireInterval?: number;
+  /** 弾速の上書き (px/s, shooter用) */
+  projectileSpeed?: number;
+  /** 弾の最大射程の上書き (px, shooter用) */
+  projectileRange?: number;
+  /** プレイヤー索敵水平距離の上書き (px, shooter用) */
+  detectRangeX?: number;
 }
 
 /**
@@ -424,6 +445,399 @@ export class FlyerEnemy extends Enemy {
   }
 }
 
+/**
+ * 4. トゲかぶり型エネミー（SpikyEnemy）— マップ2〜
+ * - 上から踏みつけ無効（isStompImmune = true）。剣や羽スイング、属性攻撃で横から倒す
+ * - PatrolEnemy と同様に足場上をゆっくり往復し、壁・崖端・トゲ床・patrolRange で折り返す
+ */
+export class SpikyEnemy extends Enemy {
+  private readonly moveSpeed: number;
+  private readonly patrolRange?: number;
+  private readonly detectLedge: boolean;
+
+  constructor(
+    entityId: string,
+    data: Omit<EnemySpawnData, 'kind'> & { visual?: IEnemyVisual },
+  ) {
+    super({
+      entityId,
+      kind: 'spiky',
+      x: data.x,
+      y: data.y,
+      width: ENEMY_CONFIG.spiky.width,
+      height: ENEMY_CONFIG.spiky.height,
+      maxHp: data.maxHp ?? ENEMY_CONFIG.spiky.hp,
+      initialFacing: data.initialFacing ?? -1,
+      stompImmune: true,
+      visual: data.visual ?? new SpikyEnemyVisual(),
+    });
+
+    this.moveSpeed = data.speed ?? ENEMY_CONFIG.spiky.moveSpeed;
+    this.patrolRange = data.patrolRange;
+    this.detectLedge = data.detectLedge ?? true;
+  }
+
+  protected updateBehavior(
+    dt: number,
+    solids: readonly Rect[],
+    oneWayPlatforms: readonly OneWayPlatformRect[],
+    context?: EnemyUpdateContext,
+  ): void {
+    if (this.isHurtStunned) {
+      this.vx = approachValue(this.vx, 0, 750 * dt);
+    } else {
+      if (this.patrolRange !== undefined && this.patrolRange > 0) {
+        if (this.facing === 1 && this.x >= this.spawnX + this.patrolRange) {
+          this.facing = -1;
+        } else if (this.facing === -1 && this.x <= this.spawnX - this.patrolRange) {
+          this.facing = 1;
+        }
+      }
+
+      const stepLookahead = Math.max(6, this.moveSpeed * dt + 4);
+      if (
+        this.isPathBlockedAhead(
+          this.facing,
+          solids,
+          oneWayPlatforms,
+          context?.hazardRects,
+          stepLookahead,
+        )
+      ) {
+        const opposite: 1 | -1 = this.facing === 1 ? -1 : 1;
+        if (
+          !this.isPathBlockedAhead(
+            opposite,
+            solids,
+            oneWayPlatforms,
+            context?.hazardRects,
+            stepLookahead,
+          )
+        ) {
+          this.facing = opposite;
+          this.vx = this.facing * this.moveSpeed;
+        } else {
+          this.vx = 0;
+        }
+      } else {
+        this.vx = this.facing * this.moveSpeed;
+      }
+    }
+
+    this.vy = Math.min(
+      this.vy + ENEMY_CONFIG.gravity * dt,
+      ENEMY_CONFIG.maxFallSpeed,
+    );
+
+    const result = moveAndSlideAABB(this.bounds, this.vx, this.vy, dt, solids, {
+      oneWayPlatforms,
+    });
+
+    this.x = result.x;
+    this.y = result.y;
+    this.vx = result.vx;
+    this.vy = result.vy;
+    this.grounded = result.grounded;
+
+    if (result.hitWallRight) {
+      this.facing = -1;
+    } else if (result.hitWallLeft) {
+      this.facing = 1;
+    }
+  }
+
+  private isPathBlockedAhead(
+    dir: 1 | -1,
+    solids: readonly Rect[],
+    oneWayPlatforms: readonly OneWayPlatformRect[],
+    hazardRects: readonly Rect[] | undefined,
+    lookaheadX: number,
+  ): boolean {
+    if (hasHazardAhead(this.bounds, dir, hazardRects, lookaheadX)) {
+      return true;
+    }
+    if (
+      this.grounded &&
+      this.detectLedge &&
+      !hasFloorAhead(this.bounds, dir, solids, oneWayPlatforms)
+    ) {
+      return true;
+    }
+    return false;
+  }
+}
+
+/**
+ * 5. 遠距離ショット型エネミー（ShooterEnemy）— マップ2〜
+ * - 足場上に留まり、プレイヤーが索敵範囲内にいるとプレイヤー方向へ向き直り、
+ *   一定間隔＋予備動作発光のあとに水平直線弾（EnemyProjectile）を発射する
+ */
+export class ShooterEnemy extends Enemy {
+  private readonly fireInterval: number;
+  private readonly telegraphDuration: number;
+  private readonly projectileSpeed: number;
+  private readonly projectileRange: number;
+  private readonly detectRangeX: number;
+  private readonly detectRangeY: number;
+
+  private fireTimer = 0;
+  private pendingProjectile: PendingEnemyProjectile | null = null;
+
+  constructor(
+    entityId: string,
+    data: Omit<EnemySpawnData, 'kind'> & { visual?: IEnemyVisual },
+  ) {
+    super({
+      entityId,
+      kind: 'shooter',
+      x: data.x,
+      y: data.y,
+      width: ENEMY_CONFIG.shooter.width,
+      height: ENEMY_CONFIG.shooter.height,
+      maxHp: data.maxHp ?? ENEMY_CONFIG.shooter.hp,
+      initialFacing: data.initialFacing ?? -1,
+      visual: data.visual ?? new ShooterEnemyVisual(),
+    });
+
+    this.fireInterval = data.fireInterval ?? ENEMY_CONFIG.shooter.fireInterval;
+    this.telegraphDuration = Math.min(
+      this.fireInterval,
+      ENEMY_CONFIG.shooter.telegraphDuration,
+    );
+    this.projectileSpeed =
+      data.projectileSpeed ?? ENEMY_CONFIG.shooter.projectileSpeed;
+    this.projectileRange =
+      data.projectileRange ?? ENEMY_CONFIG.shooter.projectileRange;
+    this.detectRangeX = data.detectRangeX ?? ENEMY_CONFIG.shooter.detectRangeX;
+    this.detectRangeY = ENEMY_CONFIG.shooter.detectRangeY;
+  }
+
+  /** 発射待ちの敵弾リクエストを取り出す（GameScene が毎フレーム回収する） */
+  public consumePendingProjectile(): PendingEnemyProjectile | null {
+    const req = this.pendingProjectile;
+    this.pendingProjectile = null;
+    return req;
+  }
+
+  protected override onReset(): void {
+    this.fireTimer = 0;
+    this.pendingProjectile = null;
+  }
+
+  protected override onDamaged(
+    knockbackDir: -1 | 1,
+    fromStomp = false,
+    knockbackScaleX = 1,
+    knockbackScaleY = 1,
+  ): void {
+    super.onDamaged(knockbackDir, fromStomp, knockbackScaleX, knockbackScaleY);
+    // 被弾時は予備動作を少し戻して理不尽な即撃ちを防ぐ
+    const telegraphStart = Math.max(0, this.fireInterval - this.telegraphDuration);
+    if (this.fireTimer > telegraphStart) {
+      this.fireTimer = Math.max(0, telegraphStart - 0.35);
+    }
+  }
+
+  protected override getVisualActionParam(): number {
+    if (!this.isAlive || this.isHurtStunned || this.isFrozen || this.isShocked) {
+      return 0;
+    }
+    const telegraphStart = Math.max(0, this.fireInterval - this.telegraphDuration);
+    if (this.fireTimer <= telegraphStart || this.telegraphDuration <= 0) {
+      return 0;
+    }
+    return Math.min(1, (this.fireTimer - telegraphStart) / this.telegraphDuration);
+  }
+
+  protected updateBehavior(
+    dt: number,
+    solids: readonly Rect[],
+    oneWayPlatforms: readonly OneWayPlatformRect[],
+    context?: EnemyUpdateContext,
+  ): void {
+    if (this.isHurtStunned) {
+      this.vx = approachValue(this.vx, 0, 850 * dt);
+    } else {
+      this.vx = approachValue(this.vx, 0, 1200 * dt);
+
+      const playerX = context?.playerCenterX;
+      const playerY = context?.playerCenterY;
+      const inRange =
+        playerX !== undefined &&
+        Math.abs(playerX - this.centerX) <= this.detectRangeX &&
+        (playerY === undefined ||
+          Math.abs(playerY - this.centerY) <= this.detectRangeY);
+
+      if (inRange) {
+        // 予備動作中は直前で向きを変えすぎないよう、チャージ開始前のみプレイヤー側へ向き直す
+        const telegraphStart = Math.max(0, this.fireInterval - this.telegraphDuration);
+        if (this.fireTimer < telegraphStart && Math.abs(playerX - this.centerX) > 8) {
+          this.facing = playerX >= this.centerX ? 1 : -1;
+        }
+
+        this.fireTimer += dt;
+        if (this.fireTimer >= this.fireInterval) {
+          this.fireTimer = 0;
+          const size = ENEMY_CONFIG.shooter.projectileSize;
+          const spawnX =
+            this.facing === 1 ? this.x + this.width - 2 : this.x - size + 2;
+          const spawnY = this.y + Math.round(this.height * 0.34 - size * 0.5);
+          this.pendingProjectile = {
+            x: spawnX,
+            y: spawnY,
+            direction: this.facing,
+            speed: this.projectileSpeed,
+            maxRange: this.projectileRange,
+            damage: this.contactDamage,
+          };
+        }
+      } else {
+        // 索敵範囲外ではチャージをリセットして、近づいた瞬間の不意打ちを防ぐ
+        this.fireTimer = Math.min(
+          this.fireTimer,
+          Math.max(0, this.fireInterval - this.telegraphDuration - 0.5),
+        );
+      }
+    }
+
+    this.vy = Math.min(
+      this.vy + ENEMY_CONFIG.gravity * dt,
+      ENEMY_CONFIG.maxFallSpeed,
+    );
+
+    const result = moveAndSlideAABB(this.bounds, this.vx, this.vy, dt, solids, {
+      oneWayPlatforms,
+    });
+
+    this.x = result.x;
+    this.y = result.y;
+    this.vx = result.vx;
+    this.vy = result.vy;
+    this.grounded = result.grounded;
+  }
+}
+
+/**
+ * 6. 群れ・ミニ系エネミー（MiniEnemy）— マップ2〜
+ * - 小柄・HP 1・やや素早い地上往復パトロール敵
+ * - 複数体並べて剣の広範囲スラッシュや属性攻撃で一気に薙ぎ払う爽快感要員
+ */
+export class MiniEnemy extends Enemy {
+  private readonly moveSpeed: number;
+  private readonly patrolRange?: number;
+  private readonly detectLedge: boolean;
+
+  constructor(
+    entityId: string,
+    data: Omit<EnemySpawnData, 'kind'> & { visual?: IEnemyVisual },
+  ) {
+    super({
+      entityId,
+      kind: 'mini',
+      x: data.x,
+      y: data.y,
+      width: ENEMY_CONFIG.mini.width,
+      height: ENEMY_CONFIG.mini.height,
+      maxHp: data.maxHp ?? ENEMY_CONFIG.mini.hp,
+      initialFacing: data.initialFacing ?? -1,
+      visual: data.visual ?? new MiniEnemyVisual(),
+    });
+
+    this.moveSpeed = data.speed ?? ENEMY_CONFIG.mini.moveSpeed;
+    this.patrolRange = data.patrolRange;
+    this.detectLedge = data.detectLedge ?? true;
+  }
+
+  protected updateBehavior(
+    dt: number,
+    solids: readonly Rect[],
+    oneWayPlatforms: readonly OneWayPlatformRect[],
+    context?: EnemyUpdateContext,
+  ): void {
+    if (this.isHurtStunned) {
+      this.vx = approachValue(this.vx, 0, 750 * dt);
+    } else {
+      if (this.patrolRange !== undefined && this.patrolRange > 0) {
+        if (this.facing === 1 && this.x >= this.spawnX + this.patrolRange) {
+          this.facing = -1;
+        } else if (this.facing === -1 && this.x <= this.spawnX - this.patrolRange) {
+          this.facing = 1;
+        }
+      }
+
+      const stepLookahead = Math.max(5, this.moveSpeed * dt + 4);
+      if (
+        this.isPathBlockedAhead(
+          this.facing,
+          solids,
+          oneWayPlatforms,
+          context?.hazardRects,
+          stepLookahead,
+        )
+      ) {
+        const opposite: 1 | -1 = this.facing === 1 ? -1 : 1;
+        if (
+          !this.isPathBlockedAhead(
+            opposite,
+            solids,
+            oneWayPlatforms,
+            context?.hazardRects,
+            stepLookahead,
+          )
+        ) {
+          this.facing = opposite;
+          this.vx = this.facing * this.moveSpeed;
+        } else {
+          this.vx = 0;
+        }
+      } else {
+        this.vx = this.facing * this.moveSpeed;
+      }
+    }
+
+    this.vy = Math.min(
+      this.vy + ENEMY_CONFIG.gravity * dt,
+      ENEMY_CONFIG.maxFallSpeed,
+    );
+
+    const result = moveAndSlideAABB(this.bounds, this.vx, this.vy, dt, solids, {
+      oneWayPlatforms,
+    });
+
+    this.x = result.x;
+    this.y = result.y;
+    this.vx = result.vx;
+    this.vy = result.vy;
+    this.grounded = result.grounded;
+
+    if (result.hitWallRight) {
+      this.facing = -1;
+    } else if (result.hitWallLeft) {
+      this.facing = 1;
+    }
+  }
+
+  private isPathBlockedAhead(
+    dir: 1 | -1,
+    solids: readonly Rect[],
+    oneWayPlatforms: readonly OneWayPlatformRect[],
+    hazardRects: readonly Rect[] | undefined,
+    lookaheadX: number,
+  ): boolean {
+    if (hasHazardAhead(this.bounds, dir, hazardRects, lookaheadX)) {
+      return true;
+    }
+    if (
+      this.grounded &&
+      this.detectLedge &&
+      !hasFloorAhead(this.bounds, dir, solids, oneWayPlatforms)
+    ) {
+      return true;
+    }
+    return false;
+  }
+}
+
 /** EnemySpawnData から対応する Enemy サブクラスインスタンスを生成するファクトリ */
 export function createEnemy(
   entityId: string,
@@ -437,6 +851,12 @@ export function createEnemy(
       return new JumperEnemy(entityId, { ...data, visual });
     case 'flyer':
       return new FlyerEnemy(entityId, { ...data, visual });
+    case 'spiky':
+      return new SpikyEnemy(entityId, { ...data, visual });
+    case 'shooter':
+      return new ShooterEnemy(entityId, { ...data, visual });
+    case 'mini':
+      return new MiniEnemy(entityId, { ...data, visual });
     case 'mid-boss':
       return new MidBossEnemy(entityId, { ...data, visual });
     case 'boss':

@@ -18,7 +18,8 @@ import { BUILD_CONFIG } from '../config/buildConfig';
 import { GIMMICK_CONFIG, PLAYER_CONFIG, SCORE_CONFIG } from '../config/constants';
 import { BigBossEnemy } from '../entities/BossEnemy';
 import { Enemy } from '../entities/Enemy';
-import { createEnemy } from '../entities/EnemyTypes';
+import { EnemyProjectile } from '../entities/EnemyProjectile';
+import { createEnemy, ShooterEnemy } from '../entities/EnemyTypes';
 import { FlameBreath } from '../entities/FlameBreath';
 import { IceAttack } from '../entities/IceAttack';
 import { ThunderAttack } from '../entities/ThunderAttack';
@@ -168,6 +169,8 @@ export class GameScene extends Scene {
   private iceAttackCounter = 0;
   private thunderAttacks: ThunderAttack[] = [];
   private thunderAttackCounter = 0;
+  private enemyProjectiles: EnemyProjectile[] = [];
+  private enemyProjectileCounter = 0;
   private enemies: Enemy[] = [];
   private readonly enemyById = new Map<string, Enemy>();
   private bossArenas: BossArenaRuntimeState[] = [];
@@ -517,8 +520,9 @@ export class GameScene extends Scene {
     this.spawnPendingThunderAttack();
     this.updateThunderAttacks(dt);
 
-    // 3. 敵キャラクター群の移動・AI更新
+    // 3. 敵キャラクター群の移動・AI更新および敵弾の更新
     this.updateEnemies(dt);
+    this.updateEnemyProjectiles(dt);
 
     // 3b. ボス戦アリーナの進入トリガー・封鎖バリア描画・ターゲット全滅判定
     this.updateBossArenas(dt);
@@ -1244,6 +1248,26 @@ export class GameScene extends Scene {
         this.activeOneWayPlatforms,
         context,
       );
+      // 遠距離ショット型エネミーの発射リクエストを回収して敵弾を生成する
+      if (enemy.isAlive && enemy instanceof ShooterEnemy) {
+        const req = enemy.consumePendingProjectile();
+        if (req) {
+          this.enemyProjectileCounter++;
+          const projectile = new EnemyProjectile({
+            id: `${this.currentStage.id}-eproj-${this.enemyProjectileCounter}`,
+            x: req.x,
+            y: req.y,
+            direction: req.direction,
+            speed: req.speed,
+            maxRange: req.maxRange,
+            damage: req.damage,
+          });
+          this.enemyProjectiles.push(projectile);
+          this.itemLayer.addChild(projectile.container);
+          this.game.sound?.playSe('enemy-shoot');
+        }
+      }
+
       // 穴へ落下した敵は撃破扱いにする
       if (enemy.isAlive && enemy.y > this.currentStage.height + 120) {
         enemy.takeDamage(enemy.hp, 1);
@@ -1256,6 +1280,25 @@ export class GameScene extends Scene {
     this.syncStageCombatBoxes();
   }
 
+  /** 飛行中の敵弾の移動と壁衝突・射程限界消滅を更新する */
+  private updateEnemyProjectiles(dt: number): void {
+    if (this.enemyProjectiles.length === 0) return;
+
+    let writeIdx = 0;
+    for (let i = 0; i < this.enemyProjectiles.length; i++) {
+      const proj = this.enemyProjectiles[i]!;
+      proj.fixedUpdate(dt, this.activeSolidPlatforms, this.currentStage.width);
+      if (!proj.isAlive) {
+        this.itemLayer.removeChild(proj.container);
+        proj.container.destroy({ children: true });
+      } else {
+        this.enemyProjectiles[writeIdx++] = proj;
+      }
+    }
+    this.enemyProjectiles.length = writeIdx;
+    this.syncStageCombatBoxes();
+  }
+
   /** トゲギミックおよび生存中の敵からアクティブな Hitbox / Hurtbox を収集する */
   private syncStageCombatBoxes(): void {
     this.stageHitboxes = [];
@@ -1263,6 +1306,12 @@ export class GameScene extends Scene {
 
     for (const spike of this.spikes) {
       this.stageHitboxes.push(spike.hitbox);
+    }
+
+    for (const proj of this.enemyProjectiles) {
+      if (proj.isAlive) {
+        this.stageHitboxes.push(proj.hitbox);
+      }
     }
 
     for (const enemy of this.enemies) {
@@ -1308,6 +1357,12 @@ export class GameScene extends Scene {
     let enemyDamaged = false;
     for (const ev of events) {
       if (ev.hurtbox.entityId === this.player.entityId) {
+        if (ev.hitbox.skillId === 'enemy-projectile') {
+          const hitProj = this.enemyProjectiles.find(
+            (p) => p.isAlive && p.hitbox.instanceId === ev.hitbox.instanceId,
+          );
+          hitProj?.deactivate();
+        }
         if (this.player.takeDamage(ev.damage, ev.knockbackDir)) {
           emitPlayerHurtEffect(
             this.particles,
@@ -1424,7 +1479,7 @@ export class GameScene extends Scene {
     let highestEnemyTop = Number.POSITIVE_INFINITY;
 
     for (const enemy of this.enemies) {
-      if (!enemy.isAlive) continue;
+      if (!enemy.isAlive || enemy.isStompImmune) continue;
       const hurt = enemy.hurtbox;
       if (!hurt.active) continue;
 
@@ -1583,6 +1638,10 @@ export class GameScene extends Scene {
     }
     this.clearDroppedSwords();
     this.clearShockwaves();
+    this.clearFlameBreaths();
+    this.clearIceAttacks();
+    this.clearThunderAttacks();
+    this.clearEnemyProjectiles();
     for (const enemy of this.enemies) {
       this.enemyLayer.removeChild(enemy.container);
       enemy.container.destroy({ children: true });
@@ -1721,6 +1780,7 @@ export class GameScene extends Scene {
     });
 
     // ボス戦に集中できるよう、既存の雑魚敵は一時非表示・判定無効・更新停止にする
+    this.clearEnemyProjectiles();
     for (const existingEnemy of this.enemies) {
       existingEnemy.container.visible = false;
     }
@@ -1903,6 +1963,14 @@ export class GameScene extends Scene {
     this.thunderAttacks = [];
   }
 
+  private clearEnemyProjectiles(): void {
+    for (const proj of this.enemyProjectiles) {
+      this.itemLayer.removeChild(proj.container);
+      proj.container.destroy({ children: true });
+    }
+    this.enemyProjectiles = [];
+  }
+
   /** プレイヤーの頭上に「1UP」ポップアップを表示する */
   private spawnOneUpPopup(): void {
     this.floatingTexts.spawn({
@@ -1940,6 +2008,7 @@ export class GameScene extends Scene {
     this.clearFlameBreaths();
     this.clearIceAttacks();
     this.clearThunderAttacks();
+    this.clearEnemyProjectiles();
     this.resetActiveBossArenaOnRespawn();
     this.player.spawnAt(
       this.activeRespawnPos.x,
