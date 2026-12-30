@@ -444,6 +444,7 @@ export class WorldMapScene extends Scene {
     const h = this.game.height;
     const isStarry = world.theme === 'starry-sky';
     const isForest = world.theme === 'morimori-forest';
+    const isSnow = world.theme === 'snow-mountain';
     const isDebug = world.theme === 'debug-grid';
 
     const sky = new Graphics();
@@ -461,6 +462,28 @@ export class WorldMapScene extends Scene {
           .moveTo(0, gy)
           .lineTo(w, gy)
           .stroke({ color: 0x38bdf8, width: gy % 160 === 0 ? 1.5 : 1, alpha: gy % 160 === 0 ? 0.28 : 0.12 });
+      }
+    } else if (isSnow) {
+      // ひんやりスノー山：マップ外も含めて画面全体を雪原で覆う白銀の世界
+      sky.rect(0, 0, w, h).fill(0xdbeafe);
+      sky.rect(0, 0, w, h * 0.45).fill({ color: 0xe0f2fe, alpha: 0.72 });
+      sky.rect(0, h * 0.42, w, h * 0.58).fill({ color: 0xf8fafc, alpha: 0.85 });
+
+      // マップ外周をふんわり覆う雪だまり・雪丘のうねり
+      const snowDrifts: ReadonlyArray<readonly [number, number, number, number, number]> = [
+        [140, 140, 230, 105, 0xf0f9ff],
+        [1140, 150, 240, 110, 0xf0f9ff],
+        [95, 355, 195, 115, 0xffffff],
+        [1185, 360, 210, 120, 0xffffff],
+        [185, 585, 290, 125, 0xffffff],
+        [1095, 590, 295, 125, 0xffffff],
+        [640, 625, 420, 115, 0xf0f9ff],
+        // 3-1 地上ゲレンデ周辺の開けた明るい雪原
+        [265, 490, 200, 92, 0xffffff],
+      ];
+      for (const [dx, dy, rx, ry, col] of snowDrifts) {
+        sky.ellipse(dx, dy + 6, rx, ry).fill({ color: 0xbae6fd, alpha: 0.35 });
+        sky.ellipse(dx, dy, rx, ry).fill({ color: col, alpha: 0.92 });
       }
     } else if (isForest) {
       // もりもりフォレスト：動ける場所（道・ノード周辺）は明るい芝地、周囲を深い森の塊で包む見やすい構成
@@ -520,14 +543,35 @@ export class WorldMapScene extends Scene {
         sx,
         sy,
         sr,
-        isStarry ? 0xfef08a : isForest ? 0xd9f99d : 0xffffff,
+        isStarry ? 0xfef08a : isForest ? 0xd9f99d : isSnow ? 0x38bdf8 : 0xffffff,
       );
     }
 
     this.bgLayer.addChild(sky);
 
-    // 島の周囲の空をゆっくり流れる小さな浮遊雲（森マップは陸地なので木漏れ日の光粒にする）
-    if (isForest) {
+    // 島の周囲の空をゆっくり流れる小さな浮遊雲（森マップは木漏れ日、雪山マップは舞い散る粉雪）
+    if (isSnow) {
+      const snowConfigs = [
+        { x: 120, y: 170, scale: 1.0, speed: 18 },
+        { x: 340, y: 240, scale: 0.75, speed: 14 },
+        { x: 560, y: 145, scale: 0.9, speed: 20 },
+        { x: 890, y: 190, scale: 0.85, speed: 16 },
+        { x: 1120, y: 290, scale: 1.05, speed: 19 },
+        { x: 210, y: 420, scale: 0.8, speed: 15 },
+        { x: 1020, y: 470, scale: 0.9, speed: 17 },
+      ];
+      for (const cfg of snowConfigs) {
+        const sg = new Graphics();
+        sg.circle(0, 0, 8).fill({ color: 0xffffff, alpha: 0.45 });
+        sg.circle(0, 0, 4).fill({ color: 0xffffff, alpha: 0.92 });
+        sg.moveTo(-6, 0).lineTo(6, 0).stroke({ color: 0xbae6fd, width: 1.4, alpha: 0.85 });
+        sg.moveTo(0, -6).lineTo(0, 6).stroke({ color: 0xbae6fd, width: 1.4, alpha: 0.85 });
+        sg.position.set(cfg.x, cfg.y);
+        sg.scale.set(cfg.scale);
+        this.bgLayer.addChild(sg);
+        this.clouds.push({ graphic: sg, speed: cfg.speed });
+      }
+    } else if (isForest) {
       const moteConfigs = [
         { x: 160, y: 230, scale: 0.9, speed: 9 },
         { x: 520, y: 195, scale: 0.75, speed: 12 },
@@ -581,22 +625,25 @@ export class WorldMapScene extends Scene {
 
     const isStarry = world.theme === 'starry-sky';
     const isForest = world.theme === 'morimori-forest';
+    const isSnow = world.theme === 'snow-mountain';
 
     // 1. 1つの大きな島（立体的な側面・上面・ジオラマ装飾）
     const islandLayer = new Graphics();
     if (isForest) {
       this.drawForestIsland(islandLayer);
+    } else if (isSnow) {
+      this.drawSnowMountainMap(islandLayer);
     } else {
       this.drawOverheadIsland(islandLayer, isStarry);
     }
 
     // 2. 島の上を通る太いカーブ道
     const roadsLayer = new Graphics();
-    this.drawIslandRoads(roadsLayer, world, isStarry, isForest);
+    this.drawIslandRoads(roadsLayer, world, isStarry, isForest, isSnow);
 
-    // 3. 島の前景装飾（道や丘に重なるふわふわ小雲・木漏れ日リーフなど）
+    // 3. 島の前景装飾（道や丘に重なるふわふわ小雲・木漏れ日リーフ・氷結晶など）
     const fgDecorLayer = new Graphics();
-    this.drawIslandForegroundDecor(fgDecorLayer, isStarry, isForest);
+    this.drawIslandForegroundDecor(fgDecorLayer, isStarry, isForest, isSnow);
 
     this.mapLayer.addChild(islandLayer, roadsLayer);
 
@@ -619,7 +666,7 @@ export class WorldMapScene extends Scene {
           .ellipse(0, 6, 48, 22)
           .stroke({ color: 0xfacc15, width: 5, alpha: 0.95 });
         ring.visible = i === this.selectedNodeIndex;
-        this.drawCastleNode(circle, unlocked, cleared, isStarry, isForest);
+        this.drawCastleNode(circle, unlocked, cleared, isStarry, isForest, isSnow);
         nodeContainer.addChild(ring, circle);
 
         // お城の番号看板（ヨッシーアイランドの白い看板風）
@@ -1163,16 +1210,334 @@ export class WorldMapScene extends Scene {
     });
   }
 
+  /**
+   * ワールド3「ひんやりスノー山」の雪山ジオラママップを描画する。
+   * - 中央にそびえ立つ巨大な氷の山、頂上（3-5）にクリスタル氷城
+   * - 3-1 は左下の地上ゲレンデ、3-2 は山の麓の氷の洞窟入口、3-3・3-4 は山の中腹をぐるぐる登る配置
+   * - マップ外は全面雪景色（雪をかぶったモミの木・雪だるま・氷晶）
+   */
+  private drawSnowMountainMap(g: Graphics): void {
+    const cx = 640;
+    const baseY = 500;
+    const summitY = 184;
+
+    // 1. 外周（マップ外）の雪の針葉樹（モミの木）群：UI領域とルートを避けて周囲を囲む
+    const outerPines: ReadonlyArray<readonly [number, number, number]> = [
+      // 左上〜左辺
+      [92, 195, 26],
+      [152, 235, 22],
+      [78, 305, 28],
+      [135, 355, 24],
+      [84, 435, 26],
+      [115, 555, 25],
+      // 右上〜右辺
+      [1175, 165, 26],
+      [1105, 220, 23],
+      [1190, 285, 28],
+      [1135, 360, 25],
+      [1182, 445, 27],
+      [1095, 495, 24],
+      [1155, 555, 25],
+      // 山の左右の遠景・裾野わき
+      [255, 225, 21],
+      [320, 270, 20],
+      [985, 235, 22],
+      [1035, 315, 23],
+      [995, 455, 22],
+    ];
+    for (const [px, py, size] of outerPines) {
+      this.drawSnowyPineTree(g, px, py, size);
+    }
+
+    // 2. 3-1（地上ゲレンデ）の演出：緩やかなシュプール線・スラローム旗・可愛い雪だるま
+    // シュプール（スキーの滑走跡カーブ）
+    g.moveTo(155, 458)
+      .quadraticCurveTo(220, 442, 275, 472)
+      .quadraticCurveTo(320, 496, 365, 488)
+      .stroke({ color: 0xbae6fd, width: 3, alpha: 0.7 });
+    g.moveTo(148, 470)
+      .quadraticCurveTo(214, 454, 269, 484)
+      .quadraticCurveTo(314, 508, 359, 500)
+      .stroke({ color: 0xbae6fd, width: 2.5, alpha: 0.55 });
+
+    // ゲレンデのポール旗（赤・青）
+    const slalomFlags: ReadonlyArray<readonly [number, number, number]> = [
+      [196, 465, 0xf43f5e],
+      [318, 458, 0x0284c7],
+      [295, 526, 0xf43f5e],
+    ];
+    for (const [fx, fy, flagColor] of slalomFlags) {
+      g.moveTo(fx, fy).lineTo(fx, fy - 28).stroke({ color: 0x334155, width: 2.5 });
+      g.poly([fx, fy - 28, fx + 15, fy - 23, fx, fy - 18])
+        .fill(flagColor)
+        .stroke({ color: 0x1e293b, width: 1.5 });
+    }
+    this.drawSnowman(g, 178, 514);
+
+    // 3. 中央の巨大な「氷の山」
+    // 3a. 山が雪原へ落とす大きな氷影
+    g.ellipse(cx, baseY + 14, 345, 72).fill({ color: 0x0284c7, alpha: 0.22 });
+
+    // 3b. 左右の副峰（氷の岩峰シルエットで山脈の迫力を出す）
+    g.poly([310, 488, 388, 315, 472, 415])
+      .fill(0xbae6fd)
+      .stroke({ color: 0x0369a1, width: 3 });
+    g.poly([388, 315, 430, 405, 472, 415]).fill(0x7dd3fc);
+
+    g.poly([968, 488, 892, 310, 804, 412])
+      .fill(0x38bdf8)
+      .stroke({ color: 0x0369a1, width: 3 });
+    g.poly([892, 310, 848, 404, 804, 412]).fill(0x0284c7);
+
+    // 3c. 主峰（中央の巨大なクリスタル氷山）の外枠＆ベース塗り
+    g.poly([
+      332,
+      baseY + 4,
+      442,
+      304,
+      562,
+      summitY + 4,
+      718,
+      summitY + 4,
+      838,
+      304,
+      948,
+      baseY + 4,
+    ])
+      .fill(0x7dd3fc)
+      .stroke({ color: 0x0369a1, width: 4 });
+
+    // 山の裾野を丸く雪原になじませるベース曲面
+    g.ellipse(cx, baseY + 2, 308, 48)
+      .fill(0x7dd3fc)
+      .stroke({ color: 0x0369a1, width: 3 });
+
+    // 左斜面（光を受ける明るいアイスホワイト〜ペールブルー面）
+    g.poly([
+      336,
+      baseY,
+      445,
+      305,
+      565,
+      summitY + 6,
+      628,
+      summitY + 6,
+      610,
+      baseY + 44,
+      415,
+      baseY + 34,
+    ]).fill(0xe0f2fe);
+
+    // 中央正面のクリスタル面（淡い透明ブルー）
+    g.poly([
+      565,
+      summitY + 6,
+      668,
+      summitY + 6,
+      756,
+      baseY + 38,
+      542,
+      baseY + 42,
+    ]).fill(0xbae6fd);
+
+    // 右斜面（立体感を出す濃いアイスブルーの影面）
+    g.poly([
+      668,
+      summitY + 6,
+      716,
+      summitY + 6,
+      835,
+      305,
+      944,
+      baseY,
+      862,
+      baseY + 34,
+      746,
+      baseY + 40,
+    ]).fill(0x38bdf8);
+
+    // 右端の深い氷影エッジ
+    g.poly([
+      716,
+      summitY + 6,
+      835,
+      305,
+      944,
+      baseY,
+      885,
+      baseY + 24,
+      795,
+      320,
+    ]).fill({ color: 0x0284c7, alpha: 0.45 });
+
+    // 山肌の氷稜線ハイライト（クリスタルらしいシャープな光の筋）
+    g.moveTo(596, summitY + 22)
+      .lineTo(525, 340)
+      .lineTo(568, 452)
+      .stroke({ color: 0xffffff, width: 3.5, alpha: 0.8 });
+    g.moveTo(676, summitY + 24)
+      .lineTo(740, 336)
+      .lineTo(790, 442)
+      .stroke({ color: 0xe0f2fe, width: 2.5, alpha: 0.65 });
+
+    // 4. 3-2（つるつる氷の洞窟）の入口デザイン：山の正面麓にぽっかり開いた氷の洞窟アーチ
+    const caveX = 465;
+    const caveY = 446;
+    // 洞窟入口の盛り上がった氷アーチ外枠
+    g.roundRect(caveX - 42, caveY - 52, 84, 58, 34)
+      .fill(0xbae6fd)
+      .stroke({ color: 0x0369a1, width: 3.2 });
+    // 洞窟内部の深い闇（外側→奥の2段階グラデーション）
+    g.roundRect(caveX - 31, caveY - 41, 62, 46, 26).fill(0x0c4a6e);
+    g.roundRect(caveX - 21, caveY - 31, 42, 34, 18).fill(0x082f49);
+    // 洞窟の奥からチラッと光るシアン結晶
+    g.poly([caveX - 9, caveY - 4, caveX - 4, caveY - 19, caveX + 1, caveY - 4]).fill({
+      color: 0x38bdf8,
+      alpha: 0.78,
+    });
+    g.poly([caveX + 3, caveY - 4, caveX + 8, caveY - 15, caveX + 12, caveY - 4]).fill({
+      color: 0x7dd3fc,
+      alpha: 0.72,
+    });
+    // アーチ上縁から垂れ下がる白い氷柱（つらら）
+    const icicles: ReadonlyArray<readonly [number, number, number]> = [
+      [caveX - 20, caveY - 36, 13],
+      [caveX - 6, caveY - 39, 17],
+      [caveX + 9, caveY - 38, 14],
+      [caveX + 21, caveY - 34, 11],
+    ];
+    for (const [ix, iy, ih] of icicles) {
+      g.poly([ix - 4.5, iy, ix + 4.5, iy, ix, iy + ih])
+        .fill(0xe0f2fe)
+        .stroke({ color: 0x0369a1, width: 1.4 });
+    }
+    // 洞窟入口の足元雪だまり
+    g.ellipse(caveX, caveY + 6, 46, 13).fill({ color: 0xffffff, alpha: 0.92 });
+
+    // 5. 山の中腹テラス（3-3 右中腹・3-4 左上部中腹）
+    // 3-3: 右中腹の雪テラス
+    g.ellipse(825, 396, 62, 22).fill({ color: 0x0369a1, alpha: 0.36 });
+    g.ellipse(825, 386, 58, 20)
+      .fill(0xffffff)
+      .stroke({ color: 0x0369a1, width: 2.5 });
+    g.ellipse(825, 384, 46, 13).fill({ color: 0xe0f2fe, alpha: 0.75 });
+
+    // 3-4: 左上部中腹の絶壁氷テラス（下に小さなつらら付き）
+    for (const tx of [444, 464, 484, 502]) {
+      g.poly([tx - 4, 304, tx + 4, 304, tx, 319])
+        .fill(0xbae6fd)
+        .stroke({ color: 0x0369a1, width: 1.4 });
+    }
+    g.ellipse(475, 300, 62, 22).fill({ color: 0x0369a1, alpha: 0.38 });
+    g.ellipse(475, 290, 58, 20)
+      .fill(0xffffff)
+      .stroke({ color: 0x0369a1, width: 2.5 });
+    g.ellipse(475, 288, 46, 13).fill({ color: 0xe0f2fe, alpha: 0.8 });
+
+    // 6. 3-5（山頂・クリスタル氷城）の山頂テラス
+    for (const tx of [560, 592, 624, 656, 688, 718]) {
+      g.poly([tx - 5, summitY + 20, tx + 5, summitY + 20, tx, summitY + 35])
+        .fill(0xbae6fd)
+        .stroke({ color: 0x0369a1, width: 1.5 });
+    }
+    g.ellipse(cx, summitY + 12, 108, 32).fill({ color: 0x0284c7, alpha: 0.32 });
+    g.ellipse(cx, summitY + 2, 104, 30)
+      .fill(0xffffff)
+      .stroke({ color: 0x0369a1, width: 3 });
+    g.ellipse(cx, summitY + 1, 86, 22).fill({ color: 0xe0f2fe, alpha: 0.72 });
+
+    // 7. 氷の結晶クラスタ装飾（山裾・中腹に彩り）
+    this.drawIceCrystalCluster(g, 358, 430, 0.9);
+    this.drawIceCrystalCluster(g, 745, 458, 1.0);
+    this.drawIceCrystalCluster(g, 920, 425, 0.85);
+    this.drawIceCrystalCluster(g, 610, 295, 0.78);
+  }
+
+  /** 雪をかぶった針葉樹（モミの木）を描画する */
+  private drawSnowyPineTree(g: Graphics, cx: number, baseY: number, size: number): void {
+    // 雪上の影
+    g.ellipse(cx, baseY + 3, size * 0.85, size * 0.28).fill({ color: 0x0284c7, alpha: 0.18 });
+    // 幹
+    g.roundRect(cx - size * 0.18, baseY - size * 0.45, size * 0.36, size * 0.5, 2)
+      .fill(0x78350f)
+      .stroke({ color: 0x451a03, width: 1.8 });
+    // 下段の葉＋雪冠
+    g.poly([cx - size * 0.85, baseY - size * 0.35, cx, baseY - size * 1.3, cx + size * 0.85, baseY - size * 0.35])
+      .fill(0x0f766e)
+      .stroke({ color: 0x134e4a, width: 2 });
+    // 上段の葉＋真っ白な積雪
+    g.poly([cx - size * 0.65, baseY - size * 0.88, cx, baseY - size * 1.78, cx + size * 0.65, baseY - size * 0.88])
+      .fill(0x14b8a6)
+      .stroke({ color: 0x134e4a, width: 2 });
+    g.poly([cx - size * 0.38, baseY - size * 1.24, cx, baseY - size * 1.78, cx + size * 0.38, baseY - size * 1.24])
+      .fill(0xffffff);
+  }
+
+  /** ゲレンデ用の可愛い雪だるまを描画する */
+  private drawSnowman(g: Graphics, cx: number, baseY: number): void {
+    g.ellipse(cx, baseY + 3, 16, 6).fill({ color: 0x0284c7, alpha: 0.2 });
+    // 体・頭
+    g.circle(cx, baseY - 9, 13)
+      .fill(0xffffff)
+      .stroke({ color: 0x334155, width: 2 });
+    g.circle(cx, baseY - 26, 9.5)
+      .fill(0xffffff)
+      .stroke({ color: 0x334155, width: 2 });
+    // 赤いマフラー
+    g.roundRect(cx - 10, baseY - 19, 20, 4.5, 2).fill(0xef4444);
+    g.roundRect(cx + 4, baseY - 17, 4, 9, 2).fill(0xef4444);
+    // 目と人参鼻
+    g.circle(cx - 3.5, baseY - 28, 1.4).fill(0x0f172a);
+    g.circle(cx + 3.5, baseY - 28, 1.4).fill(0x0f172a);
+    g.poly([cx, baseY - 26, cx + 6, baseY - 24.5, cx, baseY - 23]).fill(0xf97316);
+    // 赤いミニバケツ帽
+    g.poly([cx - 6, baseY - 34, cx - 4, baseY - 43, cx + 5, baseY - 43, cx + 7, baseY - 34])
+      .fill(0xef4444)
+      .stroke({ color: 0x7f1d1d, width: 1.5 });
+  }
+
+  /** キラリと光る氷の結晶クラスタを描画する */
+  private drawIceCrystalCluster(g: Graphics, cx: number, baseY: number, scale: number): void {
+    const s = scale;
+    g.ellipse(cx, baseY + 2, 16 * s, 5 * s).fill({ color: 0x0369a1, alpha: 0.2 });
+    g.poly([cx - 12 * s, baseY, cx - 8 * s, baseY - 18 * s, cx - 1 * s, baseY])
+      .fill(0x38bdf8)
+      .stroke({ color: 0x0369a1, width: 1.8 });
+    g.poly([cx + 1 * s, baseY, cx + 9 * s, baseY - 15 * s, cx + 13 * s, baseY])
+      .fill(0x7dd3fc)
+      .stroke({ color: 0x0369a1, width: 1.8 });
+    g.poly([cx - 6 * s, baseY + 1, cx, baseY - 24 * s, cx + 6 * s, baseY + 1])
+      .fill(0xe0f2fe)
+      .stroke({ color: 0x0369a1, width: 2 });
+  }
+
   /** 島の上をうねる太い道（2次ベジェ曲線）を描画する */
   private drawIslandRoads(
     g: Graphics,
     world: WorldMapData,
     isStarry: boolean,
     isForest = false,
+    isSnow = false,
   ): void {
-    const borderColor = isStarry ? 0x3b0764 : isForest ? 0x78350f : 0x94a3b8;
-    const unlockedRoadColor = isForest ? 0xfde68a : 0xfef3c7;
-    const lockedRoadColor = isStarry ? 0xc4b5fd : isForest ? 0xd6d3d1 : 0xe2e8f0;
+    const borderColor = isStarry
+      ? 0x3b0764
+      : isForest
+        ? 0x78350f
+        : isSnow
+          ? 0x0369a1
+          : 0x94a3b8;
+    const unlockedRoadColor = isForest
+      ? 0xfde68a
+      : isSnow
+        ? 0xfef08a
+        : 0xfef3c7;
+    const lockedRoadColor = isStarry
+      ? 0xc4b5fd
+      : isForest
+        ? 0xd6d3d1
+        : isSnow
+          ? 0xcbd5e1
+          : 0xe2e8f0;
 
     for (let i = 0; i < world.nodes.length - 1; i++) {
       const a = world.nodes[i]!;
@@ -1196,9 +1561,9 @@ export class WorldMapScene extends Scene {
 
       // 高台へ登るアスレチック階段（pathStyle === 'stairs'）
       if (a.pathStyle === 'stairs') {
-        const stairOutline = 0x1e293b;
-        const railColor = unlocked ? 0xf59e0b : 0x94a3b8;
-        const rungColor = unlocked ? 0xfef08a : 0xe2e8f0;
+        const stairOutline = isSnow ? 0x0c4a6e : 0x1e293b;
+        const railColor = unlocked ? (isSnow ? 0x38bdf8 : 0xf59e0b) : 0x94a3b8;
+        const rungColor = unlocked ? (isSnow ? 0xfef08a : 0xfef08a) : 0xe2e8f0;
         const stepCount = 11;
 
         // 階段の両サイドのレール
@@ -1256,12 +1621,26 @@ export class WorldMapScene extends Scene {
     }
   }
 
-  /** 島の輪郭や丘にふんわり重なる前景の白い小雲を描画する（森マップでは雲を出さず手前の木立・葉のアクセント） */
+  /** 島の輪郭や丘にふんわり重なる前景の白い小雲を描画する（森マップは木漏れ日、雪山マップは氷のきらめき） */
   private drawIslandForegroundDecor(
     g: Graphics,
     isStarry: boolean,
     isForest = false,
+    isSnow = false,
   ): void {
+    if (isSnow) {
+      const sparkles: ReadonlyArray<readonly [number, number, number]> = [
+        [540, 225, 6],
+        [735, 240, 5.5],
+        [420, 345, 5],
+        [865, 330, 5.5],
+        [595, 420, 4.5],
+      ];
+      for (const [x, y, r] of sparkles) {
+        this.drawDiamondStar(g, x, y, r, 0xffffff);
+      }
+      return;
+    }
     if (isForest) {
       // 森マップの前景：視認性を妨げない淡い木漏れ日ドットのみ
       const glints: ReadonlyArray<readonly [number, number, number]> = [
@@ -1290,38 +1669,45 @@ export class WorldMapScene extends Scene {
     }
   }
 
-  /** 最終ステージ（1-5 / 2-5 等）のお城外観ポイントを描画する */
+  /** 最終ステージ（1-5 / 2-5 / 3-5 等）のお城外観ポイントを描画する */
   private drawCastleNode(
     g: Graphics,
     unlocked: boolean,
     cleared: boolean,
     isStarry: boolean,
     isForest = false,
+    isSnow = false,
   ): void {
     const wallColor = !unlocked
       ? 0x94a3b8
-      : isForest
-        ? 0xd6d3d1
-        : isStarry
-          ? 0xe9d5ff
-          : 0xf1f5f9;
+      : isSnow
+        ? 0xe0f2fe
+        : isForest
+          ? 0xd6d3d1
+          : isStarry
+            ? 0xe9d5ff
+            : 0xf1f5f9;
     const wallShade = !unlocked
       ? 0x64748b
-      : isForest
-        ? 0xa8a29e
-        : isStarry
-          ? 0xc4b5fd
-          : 0xcbd5e1;
+      : isSnow
+        ? 0x7dd3fc
+        : isForest
+          ? 0xa8a29e
+          : isStarry
+            ? 0xc4b5fd
+            : 0xcbd5e1;
     const roofColor = !unlocked
       ? 0x64748b
       : cleared
         ? 0xf59e0b
-        : isForest
-          ? 0x15803d
-          : isStarry
-            ? 0x7c3aed
-            : 0xec4899;
-    const stroke = 0x1e293b;
+        : isSnow
+          ? 0x0284c7
+          : isForest
+            ? 0x15803d
+            : isStarry
+              ? 0x7c3aed
+              : 0xec4899;
+    const stroke = isSnow ? 0x0c4a6e : 0x1e293b;
 
     // 足元の広場＆影
     g.ellipse(0, 6, 38, 15).fill({ color: stroke, alpha: 0.24 });

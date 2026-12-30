@@ -116,6 +116,7 @@ export const WORLDS: readonly WorldMapData[] = [
     name: 'もりもりフォレスト',
     subtitle: '木漏れ日と巨木の森を剣で切りひらく冒険',
     theme: 'morimori-forest',
+    nextWorldId: 'world-3',
     nodes: [
       {
         id: '2-1',
@@ -161,6 +162,61 @@ export const WORLDS: readonly WorldMapData[] = [
         x: 905,
         y: 178,
         stageIndex: 9,
+        isFinalStage: true,
+      },
+    ],
+  },
+  {
+    id: 'world-3',
+    worldNumber: 3,
+    name: 'ひんやりスノー山',
+    subtitle: '氷の山をぐるっと登り山頂の氷城をめざす冒険',
+    theme: 'snow-mountain',
+    nodes: [
+      {
+        id: '3-1',
+        label: '3-1',
+        name: 'ふわふわ雪原ゲレンデ',
+        x: 255,
+        y: 485,
+        stageIndex: 0,
+        pathControlPoint: { x: 350, y: 515 },
+      },
+      {
+        id: '3-2',
+        label: '3-2',
+        name: 'つるつる氷の洞窟',
+        x: 465,
+        y: 455,
+        stageIndex: 1,
+        pathControlPoint: { x: 695, y: 478 },
+      },
+      {
+        id: '3-3',
+        label: '3-3',
+        name: 'ひんやり氷山のふもと道',
+        x: 825,
+        y: 385,
+        stageIndex: 2,
+        pathControlPoint: { x: 645, y: 360 },
+      },
+      {
+        id: '3-4',
+        label: '3-4',
+        name: 'ぎりぎり氷山リフト絶壁',
+        x: 475,
+        y: 290,
+        stageIndex: 3,
+        pathControlPoint: { x: 525, y: 205 },
+        pathStyle: 'stairs',
+      },
+      {
+        id: '3-5',
+        label: '3-5',
+        name: '山頂のクリスタル氷城',
+        x: 640,
+        y: 178,
+        stageIndex: 4,
         isFinalStage: true,
       },
     ],
@@ -286,11 +342,17 @@ export function applyStageClearToSaveData(
         nextData.unlockedWorldIds.push(nextWorld.id);
         unlockedNextWorldId = nextWorld.id;
       }
-      // 1-5クリア時は次のマップへ自動でフォーカスを移し、マップ2以降の剣を永続装備にする
+      // X-5クリア時は次のマップへ自動でフォーカスを移し、進行に応じた永続能力を付与する
       nextData.currentWorldId = nextWorld.id;
       nextData.currentStageNodeId = nextWorld.nodes[0]!.id;
       if (nextWorld.worldNumber >= 2) {
         nextData.swordEquipped = true;
+      }
+      if (
+        nextWorld.worldNumber >= 3 &&
+        !nextData.unlockedSpecialSlots.includes('special1')
+      ) {
+        nextData.unlockedSpecialSlots.push('special1');
       }
     } else {
       nextData.currentWorldId = world.id;

@@ -1,5 +1,10 @@
 /** ワールドマップの背景・島ビジュアルテーマ */
-export type WorldThemeId = 'fluffy-sky' | 'morimori-forest' | 'starry-sky' | 'debug-grid';
+export type WorldThemeId =
+  | 'fluffy-sky'
+  | 'morimori-forest'
+  | 'snow-mountain'
+  | 'starry-sky'
+  | 'debug-grid';
 
 /** ワールドマップ上の1ステージノード定義 */
 export interface WorldStageNode {

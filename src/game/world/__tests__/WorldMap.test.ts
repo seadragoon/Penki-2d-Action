@@ -39,6 +39,32 @@ describe('ワールドマップ構成と進行解放ロジック', () => {
       '2-5',
     ]);
     expect(world2.nodes.map((n) => n.stageIndex)).toEqual([5, 6, 7, 8, 9]);
+
+    const world3 = getWorldById('world-3');
+    expect(world3.name).toBe('ひんやりスノー山');
+    expect(world3.theme).toBe('snow-mountain');
+    expect(world3.nodes.map((n) => n.id)).toEqual([
+      '3-1',
+      '3-2',
+      '3-3',
+      '3-4',
+      '3-5',
+    ]);
+    expect(world3.nodes[4]?.isFinalStage).toBe(true);
+  });
+
+  it('2-5 クリアでマップ3（ひんやりスノー山）が解放され、火炎攻撃（special1）が解放される', () => {
+    let data = createInitialSaveData();
+    data.unlockedWorldIds = ['world-1', 'world-2'];
+    data.currentWorldId = 'world-2';
+    data.currentStageNodeId = '2-5';
+
+    const res = applyStageClearToSaveData(data, 'world-2', '2-5');
+    expect(res.unlockedNextWorldId).toBe('world-3');
+    expect(res.nextData.unlockedWorldIds).toContain('world-3');
+    expect(res.nextData.currentWorldId).toBe('world-3');
+    expect(res.nextData.currentStageNodeId).toBe('3-1');
+    expect(res.nextData.unlockedSpecialSlots).toContain('special1');
   });
 
   it('ステージは 1-1 から順番に解放され、1-5 クリアで次のワールドが解放される', () => {
