@@ -14,11 +14,14 @@ import {
 } from '../../engine/physics/Combat';
 import { ParticleSystem } from '../../engine/vfx/ParticleSystem';
 import { getBgmIdForTheme } from '../audio/gameSounds';
+import { BUILD_CONFIG } from '../config/buildConfig';
 import { GIMMICK_CONFIG, PLAYER_CONFIG, SCORE_CONFIG } from '../config/constants';
 import { BigBossEnemy } from '../entities/BossEnemy';
 import { Enemy } from '../entities/Enemy';
 import { createEnemy } from '../entities/EnemyTypes';
 import { FlameBreath } from '../entities/FlameBreath';
+import { IceAttack } from '../entities/IceAttack';
+import { ThunderAttack } from '../entities/ThunderAttack';
 import {
   Checkpoint,
   MovingPlatform,
@@ -40,6 +43,7 @@ import {
 } from '../level/StageTypes';
 import { DEBUG_STAGES, STAGES } from '../level/stages';
 import { StageView } from '../level/StageView';
+import { DebugAbilityPanel } from '../ui/DebugAbilityPanel';
 import { formatHudTime, formatScore, GameHud } from '../ui/GameHud';
 import { GameOverModal, type GameOverAction } from '../ui/GameOverModal';
 import { PauseModal, type PauseMenuAction } from '../ui/PauseModal';
@@ -50,8 +54,13 @@ import {
   emitCelebrationSparkles,
   emitFlameBreathParticles,
   emitFootDust,
+  emitIceBurstEffect,
+  emitIceTrailParticles,
   emitPlayerHurtEffect,
   emitStompBounceEffect,
+  emitSwordFinisherHitEffect,
+  emitThunderCastEffect,
+  emitThunderImpactEffect,
 } from '../vfx/gameEffects';
 import {
   cloneSaveData,
@@ -155,6 +164,10 @@ export class GameScene extends Scene {
   private shockwaveCounter = 0;
   private flameBreaths: FlameBreath[] = [];
   private flameBreathCounter = 0;
+  private iceAttacks: IceAttack[] = [];
+  private iceAttackCounter = 0;
+  private thunderAttacks: ThunderAttack[] = [];
+  private thunderAttackCounter = 0;
   private enemies: Enemy[] = [];
   private readonly enemyById = new Map<string, Enemy>();
   private bossArenas: BossArenaRuntimeState[] = [];
@@ -201,6 +214,7 @@ export class GameScene extends Scene {
 
   /** UI / HUD コンポーネント群 */
   private hud!: GameHud;
+  private debugAbilityPanel: DebugAbilityPanel | null = null;
   private pauseModal!: PauseModal;
   private gameOverModal!: GameOverModal;
 
@@ -294,6 +308,55 @@ export class GameScene extends Scene {
     });
 
     this.uiContainer.addChild(this.hud.view);
+
+    // 開発ビルド限定：左上に各能力（剣・炎・氷・雷）の解放 ON/OFF デバッグパネルを配置
+    if (BUILD_CONFIG.enableDebugTools) {
+      this.debugAbilityPanel = new DebugAbilityPanel({
+        onToggleSword: () => {
+          if (this.player.hasSword) {
+            this.player.unequipSword();
+          } else {
+            this.player.equipSword();
+          }
+          this.refreshHud(0);
+        },
+        onToggleFire: () => {
+          const next = !this.player.isSpecial1Unlocked;
+          this.player.setSpecialSlotUnlocked('special1', next);
+          if (next && this.player.mp < PLAYER_CONFIG.flameBreathMpCost) {
+            this.player.mp = this.player.maxMp;
+          }
+          this.refreshHud(0);
+        },
+        onToggleIce: () => {
+          const next = !this.player.isSpecial2Unlocked;
+          this.player.setSpecialSlotUnlocked('special2', next);
+          if (next && this.player.mp < PLAYER_CONFIG.iceAttackMpCost) {
+            this.player.mp = this.player.maxMp;
+          }
+          this.refreshHud(0);
+        },
+        onToggleThunder: () => {
+          const next = !this.player.isSpecial3Unlocked;
+          this.player.setSpecialSlotUnlocked('special3', next);
+          if (next && this.player.mp < PLAYER_CONFIG.thunderAttackMpCost) {
+            this.player.mp = this.player.maxMp;
+          }
+          this.refreshHud(0);
+        },
+        onUnlockAllAndRefill: () => {
+          this.player.equipSword();
+          this.player.setSpecialSlotUnlocked('special1', true);
+          this.player.setSpecialSlotUnlocked('special2', true);
+          this.player.setSpecialSlotUnlocked('special3', true);
+          this.player.mp = this.player.maxMp;
+          this.player.hp = this.player.maxHp;
+          this.refreshHud(0);
+        },
+      });
+      this.uiContainer.addChild(this.debugAbilityPanel.view);
+    }
+
     this.buildNoticeBanner();
     this.buildStageClearModal();
     this.uiContainer.addChild(this.pauseModal.view, this.gameOverModal.view);
@@ -449,6 +512,10 @@ export class GameScene extends Scene {
     this.updateShockwaves(dt);
     this.spawnPendingFlameBreath();
     this.updateFlameBreaths(dt);
+    this.spawnPendingIceAttack();
+    this.updateIceAttacks(dt);
+    this.spawnPendingThunderAttack();
+    this.updateThunderAttacks(dt);
 
     // 3. 敵キャラクター群の移動・AI更新
     this.updateEnemies(dt);
@@ -604,9 +671,14 @@ export class GameScene extends Scene {
     }
 
     if (!wasAttacking && this.player.isAttacking) {
-      this.game.sound?.playSe(
-        this.player.isUsingSwordAttack ? 'sword-attack' : 'attack',
-      );
+      if (this.player.isUsingSwordAttack) {
+        const step = this.player.currentSwordComboStep;
+        this.game.sound?.playSe(
+          step === 3 ? 'sword-attack-3' : step === 2 ? 'sword-attack-2' : 'sword-attack',
+        );
+      } else {
+        this.game.sound?.playSe('attack');
+      }
     }
   }
 
@@ -813,6 +885,167 @@ export class GameScene extends Scene {
       }
     }
     this.flameBreaths.length = writeIdx;
+  }
+
+  /** 特殊攻撃2（氷攻撃：フロストランス）の発射イベントを受け取って IceAttack を生成する */
+  private spawnPendingIceAttack(): void {
+    const ev = this.player.consumePendingIceAttack();
+    if (!ev || this.player.hp <= 0) return;
+
+    this.iceAttackCounter++;
+    const ice = new IceAttack({
+      id: `${this.currentStage.id}-ice-${this.iceAttackCounter}`,
+      originX: ev.originX,
+      originY: ev.originY,
+      direction: ev.direction,
+    });
+    this.iceAttacks.push(ice);
+    this.itemLayer.addChild(ice.container);
+    this.game.sound?.playSe('ice-attack');
+    this.camera.shake(2.4, 0.1);
+  }
+
+  /** 飛行中の氷攻撃を更新し、トレイル放出＆壁衝突時の氷砕け演出を行う */
+  private updateIceAttacks(dt: number): void {
+    if (this.iceAttacks.length === 0) return;
+
+    let writeIdx = 0;
+    for (let i = 0; i < this.iceAttacks.length; i++) {
+      const ice = this.iceAttacks[i]!;
+      ice.fixedUpdate(dt, this.activeSolidPlatforms);
+
+      if (!ice.isAlive) {
+        if (ice.didHitWall) {
+          emitIceBurstEffect(this.particles, ice.centerX, ice.centerY, false);
+          this.game.sound?.playSe('ice-shatter');
+        }
+        this.itemLayer.removeChild(ice.container);
+        ice.container.destroy({ children: true });
+      } else {
+        emitIceTrailParticles(this.particles, ice.centerX, ice.centerY, ice.direction);
+        this.iceAttacks[writeIdx++] = ice;
+      }
+    }
+    this.iceAttacks.length = writeIdx;
+  }
+
+  /** 特殊攻撃3（雷攻撃：サンダーチェイン）の発射イベントを受け取り、周囲＆上空の敵へ即着弾＋連鎖放電する */
+  private spawnPendingThunderAttack(): void {
+    const ev = this.player.consumePendingThunderAttack();
+    if (!ev || this.player.hp <= 0) return;
+
+    // 1. プレイヤー周囲（半径 thunderSearchRadius）内の最も近い生存敵を捕捉
+    const candidates = this.enemies.filter((e) => e.isAlive && e.hurtbox.active);
+    const chainedEnemies: Enemy[] = [];
+    const visited = new Set<string>();
+
+    let firstTarget: Enemy | null = null;
+    let bestDist: number = PLAYER_CONFIG.thunderSearchRadius;
+    for (const enemy of candidates) {
+      const dist = Math.hypot(enemy.centerX - ev.originX, enemy.centerY - ev.originY);
+      if (dist <= bestDist) {
+        bestDist = dist;
+        firstTarget = enemy;
+      }
+    }
+
+    if (firstTarget) {
+      chainedEnemies.push(firstTarget);
+      visited.add(firstTarget.entityId);
+
+      // 2. 近くの敵へ最大 thunderMaxTargets 体までチェインライトニング連鎖
+      while (chainedEnemies.length < PLAYER_CONFIG.thunderMaxTargets) {
+        const last = chainedEnemies[chainedEnemies.length - 1]!;
+        let nextTarget: Enemy | null = null;
+        let nextDist: number = PLAYER_CONFIG.thunderChainRadius;
+
+        for (const enemy of candidates) {
+          if (visited.has(enemy.entityId)) continue;
+          const dist = Math.hypot(enemy.centerX - last.centerX, enemy.centerY - last.centerY);
+          if (dist <= nextDist) {
+            nextDist = dist;
+            nextTarget = enemy;
+          }
+        }
+        if (!nextTarget) break;
+        chainedEnemies.push(nextTarget);
+        visited.add(nextTarget.entityId);
+      }
+    }
+
+    // 3. 捕捉した敵へダメージ＆感電しびれを即座に適用
+    let anyDamaged = false;
+    let anyDefeated = false;
+    for (const enemy of chainedEnemies) {
+      const wasAlive = enemy.isAlive;
+      const wasFrozen = enemy.isFrozen;
+      const knockDir: -1 | 1 = enemy.centerX >= ev.originX ? 1 : -1;
+      if (enemy.takeDamage(PLAYER_CONFIG.thunderAttackDamage, knockDir, false, 0.55, 0.45)) {
+        anyDamaged = true;
+        if (wasFrozen) {
+          enemy.clearFreeze();
+          emitIceBurstEffect(this.particles, enemy.centerX, enemy.centerY, true);
+        }
+        const defeated = wasAlive && !enemy.isAlive;
+        if (defeated) {
+          anyDefeated = true;
+          this.addScore(SCORE_CONFIG.enemyDefeat[enemy.kind]);
+        } else {
+          const shockDur = enemy.isBoss
+            ? PLAYER_CONFIG.thunderBossShockDuration
+            : PLAYER_CONFIG.thunderShockDuration;
+          enemy.applyShock(shockDur);
+        }
+        emitThunderImpactEffect(this.particles, enemy.centerX, enemy.centerY);
+      }
+    }
+
+    if (anyDamaged) {
+      this.syncStageCombatBoxes();
+    }
+
+    // 4. 落雷＆連鎖ビジュアル生成（敵不在時も前方へ落雷）
+    this.thunderAttackCounter++;
+    const thunder = new ThunderAttack({
+      id: `${this.currentStage.id}-thunder-${this.thunderAttackCounter}`,
+      originX: ev.originX,
+      originY: ev.originY,
+      direction: ev.direction,
+      targets: chainedEnemies.map((e) => ({ x: e.centerX, y: e.centerY })),
+    });
+    this.thunderAttacks.push(thunder);
+    this.itemLayer.addChild(thunder.container);
+
+    emitThunderCastEffect(this.particles, ev.originX, ev.originY);
+    if (chainedEnemies.length === 0) {
+      const pt = thunder.strikePoints[0]!;
+      emitThunderImpactEffect(this.particles, pt.x, pt.y);
+    }
+
+    this.game.sound?.playSe('thunder-attack');
+    this.camera.shake(anyDefeated ? 5.6 : 4.2, 0.18);
+    if (anyDamaged) {
+      this.triggerHitstop(anyDefeated ? 0.055 : 0.04);
+    }
+  }
+
+  /** 発動中の雷攻撃ビジュアルを更新し、終了したものを破棄する */
+  private updateThunderAttacks(dt: number): void {
+    if (this.thunderAttacks.length === 0) return;
+
+    let writeIdx = 0;
+    for (let i = 0; i < this.thunderAttacks.length; i++) {
+      const thunder = this.thunderAttacks[i]!;
+      thunder.fixedUpdate(dt);
+
+      if (!thunder.isAlive) {
+        this.itemLayer.removeChild(thunder.container);
+        thunder.container.destroy({ children: true });
+      } else {
+        this.thunderAttacks[writeIdx++] = thunder;
+      }
+    }
+    this.thunderAttacks.length = writeIdx;
   }
 
   /** 飛行中の剣衝撃波の移動と寿命・壁衝突消滅を更新する */
@@ -1046,17 +1279,21 @@ export class GameScene extends Scene {
     // 1. 落下中の踏みつけ攻撃を接触ダメージより先に判定・解決する
     this.resolveStompAttacks();
 
-    // 2. 羽スイング・剣スラッシュ・前方衝撃波・火炎放射および敵接触・トゲダメージの Hitbox / Hurtbox 解決
+    // 2. 羽スイング・剣3連撃・前方衝撃波・火炎放射・氷攻撃および敵接触・トゲダメージの Hitbox / Hurtbox 解決
     const shockwaveHits = this.shockwaves
       .filter((w) => w.isAlive)
       .map((w) => w.hitbox);
     const flameHits = this.flameBreaths
       .filter((f) => f.isAlive)
       .map((f) => f.hitbox);
+    const iceHits = this.iceAttacks
+      .filter((ic) => ic.isAlive)
+      .map((ic) => ic.hitbox);
     const playerHits = [
       ...this.player.getActiveHitboxes(),
       ...shockwaveHits,
       ...flameHits,
+      ...iceHits,
     ];
     if (playerHits.length === 0 && this.stageHitboxes.length === 0) {
       return;
@@ -1085,25 +1322,86 @@ export class GameScene extends Scene {
         const targetEnemy = this.enemyById.get(ev.hurtbox.entityId);
         if (targetEnemy) {
           const wasAlive = targetEnemy.isAlive;
-          if (targetEnemy.takeDamage(ev.damage, ev.knockbackDir)) {
+          const wasFrozen = targetEnemy.isFrozen;
+          if (
+            targetEnemy.takeDamage(
+              ev.damage,
+              ev.knockbackDir,
+              false,
+              ev.knockbackScaleX,
+              ev.knockbackScaleY,
+            )
+          ) {
             enemyDamaged = true;
-            // 通常攻撃（羽スイング・剣スラッシュ・剣溜め衝撃波）が敵にヒットしたら MP を +1 回復
-            if (ev.hitbox.skillId !== 'flame-breath') {
+            const skillId = ev.hitbox.skillId;
+            const isSpecialMagic =
+              skillId === 'flame-breath' ||
+              skillId === 'ice-attack' ||
+              skillId === 'thunder-attack';
+
+            // 通常攻撃（羽スイング・剣3連撃・剣溜め衝撃波）が敵にヒットしたら MP を +1 回復
+            if (!isSpecialMagic) {
               this.player.restoreMp(PLAYER_CONFIG.mpGainOnNormalHit);
             }
+
             const defeated = wasAlive && !targetEnemy.isAlive;
             if (defeated) {
               this.addScore(SCORE_CONFIG.enemyDefeat[targetEnemy.kind]);
             }
-            emitAttackHitEffect(
-              this.particles,
-              targetEnemy.centerX,
-              targetEnemy.centerY,
-              defeated,
-            );
-            this.game.sound?.playSe(defeated ? 'enemy-defeat' : 'enemy-hit');
-            this.camera.shake(defeated ? 4.8 : 3.2, 0.13);
-            this.triggerHitstop(defeated ? 0.052 : 0.038);
+
+            // 氷攻撃ヒット：凍結付与＆氷エフェクト
+            if (skillId === 'ice-attack') {
+              if (!defeated) {
+                const freezeDur = targetEnemy.isBoss
+                  ? PLAYER_CONFIG.iceBossFreezeDuration
+                  : PLAYER_CONFIG.iceFreezeDuration;
+                targetEnemy.applyFreeze(freezeDur);
+              }
+              emitIceBurstEffect(
+                this.particles,
+                targetEnemy.centerX,
+                targetEnemy.centerY,
+                defeated,
+              );
+              this.game.sound?.playSe(defeated ? 'ice-shatter' : 'ice-freeze');
+              this.camera.shake(defeated ? 4.4 : 2.8, 0.12);
+              this.triggerHitstop(defeated ? 0.048 : 0.032);
+            } else {
+              // 凍結中の敵へ他攻撃がヒットしたら氷砕け演出を発生
+              if (wasFrozen) {
+                targetEnemy.clearFreeze();
+                emitIceBurstEffect(
+                  this.particles,
+                  targetEnemy.centerX,
+                  targetEnemy.centerY,
+                  true,
+                );
+                this.game.sound?.playSe('ice-shatter');
+              }
+
+              const isSwordFinisher = skillId === 'sword-slash-3';
+              if (isSwordFinisher) {
+                emitSwordFinisherHitEffect(
+                  this.particles,
+                  targetEnemy.centerX,
+                  targetEnemy.centerY,
+                  ev.knockbackDir,
+                );
+                this.game.sound?.playSe(defeated ? 'enemy-defeat' : 'enemy-hit');
+                this.camera.shake(defeated ? 6.0 : 5.2, 0.18);
+                this.triggerHitstop(defeated ? 0.065 : 0.056);
+              } else {
+                emitAttackHitEffect(
+                  this.particles,
+                  targetEnemy.centerX,
+                  targetEnemy.centerY,
+                  defeated,
+                );
+                this.game.sound?.playSe(defeated ? 'enemy-defeat' : 'enemy-hit');
+                this.camera.shake(defeated ? 4.8 : 3.2, 0.13);
+                this.triggerHitstop(defeated ? 0.052 : 0.036);
+              }
+            }
           }
         }
       }
@@ -1589,6 +1887,22 @@ export class GameScene extends Scene {
     this.flameBreaths = [];
   }
 
+  private clearIceAttacks(): void {
+    for (const ice of this.iceAttacks) {
+      this.itemLayer.removeChild(ice.container);
+      ice.container.destroy({ children: true });
+    }
+    this.iceAttacks = [];
+  }
+
+  private clearThunderAttacks(): void {
+    for (const thunder of this.thunderAttacks) {
+      this.itemLayer.removeChild(thunder.container);
+      thunder.container.destroy({ children: true });
+    }
+    this.thunderAttacks = [];
+  }
+
   /** プレイヤーの頭上に「1UP」ポップアップを表示する */
   private spawnOneUpPopup(): void {
     this.floatingTexts.spawn({
@@ -1624,6 +1938,8 @@ export class GameScene extends Scene {
     this.clearDroppedSwords();
     this.clearShockwaves();
     this.clearFlameBreaths();
+    this.clearIceAttacks();
+    this.clearThunderAttacks();
     this.resetActiveBossArenaOnRespawn();
     this.player.spawnAt(
       this.activeRespawnPos.x,
@@ -1922,6 +2238,7 @@ export class GameScene extends Scene {
     this.player.hp = Math.max(1, Math.min(this.player.maxHp, data.hp));
     this.player.setSpecialSlotUnlocked('special1', data.unlockedSpecialSlots.includes('special1'));
     this.player.setSpecialSlotUnlocked('special2', data.unlockedSpecialSlots.includes('special2'));
+    this.player.setSpecialSlotUnlocked('special3', data.unlockedSpecialSlots.includes('special3'));
     this.player.mp = Math.max(0, Math.min(this.player.maxMp, data.mp));
     if (data.swordEquipped) {
       this.player.equipSword();
@@ -1943,6 +2260,7 @@ export class GameScene extends Scene {
     const slots: SavedSpecialSlotId[] = [];
     if (this.player.isSpecial1Unlocked) slots.push('special1');
     if (this.player.isSpecial2Unlocked) slots.push('special2');
+    if (this.player.isSpecial3Unlocked) slots.push('special3');
     next.unlockedSpecialSlots = slots;
     next.swordEquipped = this.player.hasSword;
     next.score = this.score;
@@ -2033,7 +2351,16 @@ export class GameScene extends Scene {
       special1Unlocked: this.player.isSpecial1Unlocked,
       special1Ready: this.player.mp >= PLAYER_CONFIG.flameBreathMpCost,
       special2Unlocked: this.player.isSpecial2Unlocked,
-      special2Ready: false,
+      special2Ready: this.player.mp >= PLAYER_CONFIG.iceAttackMpCost,
+      special3Unlocked: this.player.isSpecial3Unlocked,
+      special3Ready: this.player.mp >= PLAYER_CONFIG.thunderAttackMpCost,
+    });
+
+    this.debugAbilityPanel?.syncState({
+      hasSword: this.player.hasSword,
+      fireUnlocked: this.player.isSpecial1Unlocked,
+      iceUnlocked: this.player.isSpecial2Unlocked,
+      thunderUnlocked: this.player.isSpecial3Unlocked,
     });
   }
 
@@ -2125,10 +2452,14 @@ export class GameScene extends Scene {
     const activeFlameHits = this.flameBreaths
       .filter((f) => f.isAlive)
       .map((f) => f.hitbox);
+    const activeIceHits = this.iceAttacks
+      .filter((ic) => ic.isAlive)
+      .map((ic) => ic.hitbox);
     const activeAttacks = [
       ...this.player.getActiveHitboxes(),
       ...activeShockwaveHits,
       ...activeFlameHits,
+      ...activeIceHits,
       ...this.stageHitboxes,
     ];
     for (const atk of activeAttacks) {

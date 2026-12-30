@@ -1,4 +1,4 @@
-import { Container } from 'pixi.js';
+import { Container, Graphics } from 'pixi.js';
 import {
   moveAndSlideAABB,
   type OneWayPlatformRect,
@@ -72,16 +72,20 @@ export abstract class Enemy {
   protected readonly spawnY: number;
   protected readonly initialFacing: 1 | -1;
 
-  /** 被弾・撃破演出タイマー */
+  /** 被弾・撃破・状態異常（凍結・感電）演出タイマー */
   protected hurtFlashTimer = 0;
   protected hurtStunTimer = 0;
   protected hurtInvincibleTimer = 0;
   protected hurtInvincibleDuration = 0;
   protected knockbackResist = 1;
+  protected freezeTimer = 0;
+  protected shockTimer = 0;
+  private statusAnimTime = 0;
   private defeatTimer = 0;
   private defeated = false;
 
   private readonly contactHitbox: Hitbox;
+  private readonly statusOverlay = new Graphics();
   private visual: IEnemyVisual;
 
   constructor(params: EnemyBaseParams) {
@@ -110,7 +114,7 @@ export abstract class Enemy {
     });
 
     this.visual = params.visual;
-    this.container.addChild(this.visual.view);
+    this.container.addChild(this.visual.view, this.statusOverlay);
     this.syncContainerPosition();
   }
 
@@ -132,6 +136,44 @@ export abstract class Enemy {
   /** 被弾直後のノックバック硬直中か */
   public get isHurtStunned(): boolean {
     return this.hurtStunTimer > 0;
+  }
+
+  /** 氷攻撃による凍結状態中か */
+  public get isFrozen(): boolean {
+    return this.freezeTimer > 0;
+  }
+
+  /** 雷攻撃による感電しびれ状態中か */
+  public get isShocked(): boolean {
+    return this.shockTimer > 0;
+  }
+
+  /** ボス系エネミー（中ボス・大ボス）か */
+  public get isBoss(): boolean {
+    return this.kind === 'mid-boss' || this.kind === 'boss';
+  }
+
+  /** 凍結状態を付与する（ボスは短縮時間） */
+  public applyFreeze(durationSec: number): void {
+    if (!this.isAlive || durationSec <= 0) return;
+    this.freezeTimer = Math.max(this.freezeTimer, durationSec);
+    this.vx = 0;
+    this.vy = 0;
+  }
+
+  /** 凍結状態を即時解除する（氷砕け時） */
+  public clearFreeze(): boolean {
+    if (this.freezeTimer <= 0) return false;
+    this.freezeTimer = 0;
+    this.statusOverlay.clear();
+    return true;
+  }
+
+  /** 感電しびれ状態を付与する */
+  public applyShock(durationSec: number): void {
+    if (!this.isAlive || durationSec <= 0) return;
+    this.shockTimer = Math.max(this.shockTimer, durationSec);
+    this.vx *= 0.25;
   }
 
   /** 地形衝突用の AABB 矩形 */
@@ -176,10 +218,10 @@ export abstract class Enemy {
 
   /**
    * プレイヤーへ接触ダメージを与える攻撃判定（Hitbox）。
-   * 生存中かつ被弾硬直中でない場合のみ有効。
+   * 生存中かつ被弾硬直・凍結・感電中でない場合のみ有効。
    */
   public getActiveHitboxes(): readonly Hitbox[] {
-    if (!this.isAlive || this.isHurtStunned) {
+    if (!this.isAlive || this.isHurtStunned || this.isFrozen || this.isShocked) {
       return [];
     }
     this.contactHitbox.rect = this.computeContactHitboxRect();
@@ -191,7 +233,7 @@ export abstract class Enemy {
     this.container.removeChild(this.visual.view);
     this.visual.view.destroy({ children: true });
     this.visual = nextVisual;
-    this.container.addChild(this.visual.view);
+    this.container.addChildAt(this.visual.view, 0);
     this.syncContainerPosition();
   }
 
@@ -207,6 +249,9 @@ export abstract class Enemy {
     this.hurtFlashTimer = 0;
     this.hurtStunTimer = 0;
     this.hurtInvincibleTimer = 0;
+    this.freezeTimer = 0;
+    this.shockTimer = 0;
+    this.statusOverlay.clear();
     this.defeatTimer = 0;
     this.defeated = false;
     this.container.visible = true;
@@ -220,9 +265,16 @@ export abstract class Enemy {
   /**
    * プレイヤーの攻撃を受けた際のダメージ・ノックバック・撃破遷移処理。
    * fromStomp = true の場合は上方向へ跳ね上げず、その場または下向きに押し潰す挙動にする。
+   * knockbackScaleX / knockbackScaleY で剣3連撃フィニッシュ等の吹き飛ばし倍率を指定可能。
    * 既に撃破済みの場合などは false を返す。
    */
-  public takeDamage(amount: number, knockbackDir: -1 | 1, fromStomp = false): boolean {
+  public takeDamage(
+    amount: number,
+    knockbackDir: -1 | 1,
+    fromStomp = false,
+    knockbackScaleX = 1,
+    knockbackScaleY = 1,
+  ): boolean {
     if (!this.isAlive || amount <= 0 || this.hurtInvincibleTimer > 0) {
       return false;
     }
@@ -236,13 +288,19 @@ export abstract class Enemy {
       this.defeatTimer = 0;
       this.hurtStunTimer = 0;
       this.hurtInvincibleTimer = 0;
+      this.freezeTimer = 0;
+      this.shockTimer = 0;
+      this.statusOverlay.clear();
       this.vx = 0;
       this.vy = 0;
       return true;
     }
 
-    this.hurtStunTimer = ENEMY_CONFIG.hurtStunDuration * this.knockbackResist;
-    this.onDamaged(knockbackDir, fromStomp);
+    this.hurtStunTimer =
+      ENEMY_CONFIG.hurtStunDuration *
+      this.knockbackResist *
+      Math.max(0.85, Math.min(1.6, knockbackScaleX));
+    this.onDamaged(knockbackDir, fromStomp, knockbackScaleX, knockbackScaleY);
     return true;
   }
 
@@ -278,10 +336,24 @@ export abstract class Enemy {
     if (this.hurtInvincibleTimer > 0) {
       this.hurtInvincibleTimer = Math.max(0, this.hurtInvincibleTimer - dt);
     }
+    if (this.freezeTimer > 0) {
+      this.freezeTimer = Math.max(0, this.freezeTimer - dt);
+    }
+    if (this.shockTimer > 0) {
+      this.shockTimer = Math.max(0, this.shockTimer - dt);
+    }
+    this.statusAnimTime += dt;
 
-    this.updateBehavior(dt, solids, oneWayPlatforms, context);
+    // 凍結・感電中は行動AIを一時停止する（凍結は完全に静止、感電はその場でしびれ）
+    if (this.isFrozen || this.isShocked) {
+      this.vx = 0;
+      this.vy = 0;
+    } else {
+      this.updateBehavior(dt, solids, oneWayPlatforms, context);
+    }
     this.contactHitbox.rect = this.computeContactHitboxRect();
     this.updateVisual(dt);
+    this.redrawStatusOverlay();
     this.syncContainerPosition();
   }
 
@@ -311,15 +383,79 @@ export abstract class Enemy {
   protected onReset(): void {}
 
   /** 生存ダメージを受けた際のノックバック付与フック */
-  protected onDamaged(knockbackDir: -1 | 1, fromStomp = false): void {
+  protected onDamaged(
+    knockbackDir: -1 | 1,
+    fromStomp = false,
+    knockbackScaleX = 1,
+    knockbackScaleY = 1,
+  ): void {
     if (fromStomp) {
       this.vx = knockbackDir * ENEMY_CONFIG.knockbackSpeedX * 0.35 * this.knockbackResist;
       this.vy = this.grounded ? 0 : Math.max(80, this.vy);
       return;
     }
-    this.vx = knockbackDir * ENEMY_CONFIG.knockbackSpeedX * this.knockbackResist;
-    this.vy = ENEMY_CONFIG.knockbackSpeedY * this.knockbackResist;
+    this.vx =
+      knockbackDir * ENEMY_CONFIG.knockbackSpeedX * this.knockbackResist * knockbackScaleX;
+    this.vy = ENEMY_CONFIG.knockbackSpeedY * this.knockbackResist * knockbackScaleY;
     this.grounded = false;
+  }
+
+  /** 凍結（氷結晶ブロック）および感電（黄色ジグザグスパーク）の状態異常オーバーレイを描画する */
+  private redrawStatusOverlay(): void {
+    const g = this.statusOverlay;
+    g.clear();
+    if (!this.isAlive) return;
+
+    const halfW = this.width * 0.5 + 5;
+    const h = this.height + 6;
+
+    if (this.isFrozen) {
+      const flicker = this.freezeTimer < 0.45 && Math.floor(this.freezeTimer * 18) % 2 === 0;
+      const alpha = flicker ? 0.45 : 0.78;
+      // 氷結晶ブロック外殻
+      g.roundRect(-halfW, -h + 2, halfW * 2, h, 8)
+        .fill({ color: 0x38bdf8, alpha: alpha * 0.38 })
+        .stroke({ color: 0xe0f2fe, width: 2.4, alpha });
+      // 斜めハイライト反射ライン
+      g.poly([
+        -halfW + 6,
+        -h + 8,
+        -halfW + 14,
+        -h + 8,
+        -halfW + 5,
+        -h + 22,
+        -halfW + 2,
+        -h + 18,
+      ]).fill({ color: 0xffffff, alpha: alpha * 0.85 });
+      // 上部の氷柱アクセント
+      g.poly([-6, -h + 2, 0, -h - 7, 6, -h + 2]).fill({
+        color: 0xbae6fd,
+        alpha: alpha * 0.9,
+      });
+    }
+
+    if (this.isShocked) {
+      const t = this.statusAnimTime;
+      const cy = -this.height * 0.5;
+      // 周囲に走る2本のミニ電撃アーク
+      for (let i = 0; i < 2; i++) {
+        const phase = t * 28 + i * 3.1;
+        const sx = Math.cos(phase) * (halfW - 2);
+        const sy = cy + Math.sin(phase * 1.3) * (this.height * 0.4);
+        const mx = Math.cos(phase + 1.1) * (halfW + 4);
+        const my = cy + Math.sin(phase + 1.7) * (this.height * 0.3);
+        const ex = Math.cos(phase + 2.2) * (halfW - 2);
+        const ey = cy + Math.sin(phase + 2.4) * (this.height * 0.4);
+        g.moveTo(sx, sy)
+          .lineTo(mx, my)
+          .lineTo(ex, ey)
+          .stroke({ color: 0xfacc15, width: 2.6, alpha: 0.95 })
+          .moveTo(sx, sy)
+          .lineTo(mx, my)
+          .lineTo(ex, ey)
+          .stroke({ color: 0xffffff, width: 1.2, alpha: 0.95 });
+      }
+    }
   }
 
   private computeContactHitboxRect(): Rect {
@@ -352,9 +488,10 @@ export abstract class Enemy {
     );
   }
 
-  /** AABB足元中央に描画コンテナ原点を同期する */
+  /** AABB足元中央に描画コンテナ原点を同期する（感電中は小刻みに振動） */
   private syncContainerPosition(): void {
-    this.container.position.set(this.x + this.width * 0.5, this.y + this.height);
+    const jitterX = this.isShocked ? Math.sin(this.statusAnimTime * 95) * 3 : 0;
+    this.container.position.set(this.x + this.width * 0.5 + jitterX, this.y + this.height);
   }
 }
 

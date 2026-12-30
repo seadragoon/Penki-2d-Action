@@ -1252,9 +1252,11 @@ export class WorldMapScene extends Scene {
       this.saveData.unlockedSpecialSlots.length > 0
         ? `  MP ${this.saveData.mp}/${this.saveData.maxMp}`
         : '';
-    const skillText = this.saveData.unlockedSpecialSlots.includes('special1')
-      ? '  🔥火炎'
-      : '';
+    const skills: string[] = [];
+    if (this.saveData.unlockedSpecialSlots.includes('special1')) skills.push('🔥炎');
+    if (this.saveData.unlockedSpecialSlots.includes('special2')) skills.push('❄氷');
+    if (this.saveData.unlockedSpecialSlots.includes('special3')) skills.push('⚡雷');
+    const skillText = skills.length > 0 ? `  ${skills.join(' ')}` : '';
     const swordText = this.saveData.swordEquipped ? '  ⚔剣' : '';
 
     this.statusSummaryText.text =

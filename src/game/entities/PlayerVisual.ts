@@ -30,6 +30,8 @@ export interface CharacterVisualState {
   hasSword?: boolean;
   /** 現在の攻撃エフェクトが剣スラッシュか */
   attackIsSword?: boolean;
+  /** 剣3連撃コンボ段数 (1: 袈裟斬り, 2: 逆袈裟斬り上げ, 3: フィニッシュ大斬撃) */
+  swordComboStep?: 1 | 2 | 3;
   /** 剣の溜め進行度 (0.0 ~ 1.0、1.0 で溜め完了発光) */
   swordChargeProgress?: number;
 }
@@ -215,11 +217,13 @@ export class PenguinSpriteVisual implements ICharacterVisual {
     const mirrorX = hasDedicatedLeft ? 1 : effectiveFacing;
     const swordDirInsideBody = hasDedicatedLeft ? effectiveFacing : 1;
     const chargeProgress = state.swordChargeProgress ?? 0;
+    const comboStep = state.swordComboStep ?? 1;
     this.updateHeldSwordPose(
       Boolean(state.hasSword || (isAttacking && state.attackIsSword)),
       isAttacking && Boolean(state.attackIsSword) ? state.attackProgress! : null,
       swordDirInsideBody,
       chargeProgress,
+      comboStep,
     );
 
     this.bodyMotion.position.y = PLAYER_CONFIG.visualFootOffsetY + hopY;
@@ -240,11 +244,12 @@ export class PenguinSpriteVisual implements ICharacterVisual {
     // 4. みかんパワーアップ時のきらきらシトラスオーラ描画
     this.updatePowerUpAura(state.powerUpRemaining ?? 0, dt);
 
-    // 5. 羽スイング／剣スラッシュ攻撃エフェクト＆剣チャージ発光描画
+    // 5. 羽スイング／剣3連撃スラッシュ攻撃エフェクト＆剣チャージ発光描画
     this.updateWingSlashEffect(
       isAttacking ? state.attackProgress! : null,
       effectiveFacing,
       Boolean(state.attackIsSword),
+      comboStep,
     );
     this.updateSwordChargeEffect(chargeProgress, effectiveFacing, dt);
 
@@ -308,12 +313,13 @@ export class PenguinSpriteVisual implements ICharacterVisual {
     }
   }
 
-  /** 手に持っている剣の向き・溜め構え・振り下ろしポーズを更新する */
+  /** 手に持っている剣の向き・溜め構え・3連撃スイングポーズを更新する */
   private updateHeldSwordPose(
     showSword: boolean,
     swordAttackProgress: number | null,
     localDir: 1 | -1,
     chargeProgress = 0,
+    comboStep: 1 | 2 | 3 = 1,
   ): void {
     if (!showSword) {
       this.heldSword.visible = false;
@@ -325,14 +331,32 @@ export class PenguinSpriteVisual implements ICharacterVisual {
 
     if (swordAttackProgress !== null) {
       const p = swordAttackProgress;
-      // 頭上後方から前方下まで大きく円を描くように剣を振り抜く
       const swingT = Math.min(1, p * 1.25);
-      const swingAngle = -1.85 + swingT * 3.45;
-      const orbitAngle = -2.1 + swingT * 2.8;
-      const handX = 8 + Math.cos(orbitAngle) * 14;
-      const handY = -38 + Math.sin(orbitAngle) * 14;
-      this.heldSword.position.set(handX * localDir, handY);
-      this.heldSword.rotation = swingAngle * localDir;
+      if (comboStep === 2) {
+        // 2段目（逆袈裟・斬り上げ）：足元前から頭上後方へシャープに斬り上げる
+        const swingAngle = 1.65 - swingT * 3.45;
+        const orbitAngle = 0.85 - swingT * 2.85;
+        const handX = 9 + Math.cos(orbitAngle) * 14;
+        const handY = -36 + Math.sin(orbitAngle) * 14;
+        this.heldSword.position.set(handX * localDir, handY);
+        this.heldSword.rotation = swingAngle * localDir;
+      } else if (comboStep === 3) {
+        // 3段目（前方へ伸びる楕円大斬撃）：大きく振りかぶって前方へ豪快に振り抜く
+        const swingAngle = -2.2 + swingT * 4.05;
+        const orbitAngle = -2.3 + swingT * 3.15;
+        const handX = 11 + Math.cos(orbitAngle) * 18;
+        const handY = -38 + Math.sin(orbitAngle) * 15;
+        this.heldSword.position.set(handX * localDir, handY);
+        this.heldSword.rotation = swingAngle * localDir;
+      } else {
+        // 1段目（袈裟斬り）：頭上後方から前方下へ振り抜く
+        const swingAngle = -1.85 + swingT * 3.45;
+        const orbitAngle = -2.1 + swingT * 2.8;
+        const handX = 8 + Math.cos(orbitAngle) * 14;
+        const handY = -38 + Math.sin(orbitAngle) * 14;
+        this.heldSword.position.set(handX * localDir, handY);
+        this.heldSword.rotation = swingAngle * localDir;
+      }
     } else if (chargeProgress > 0) {
       // 溜め中は剣をぐっと引き絞って構えるポーズ
       const pullBack = chargeProgress * 6;
@@ -386,11 +410,12 @@ export class PenguinSpriteVisual implements ICharacterVisual {
     this.drawDiamondStar(this.chargeEffect, focusX, focusY, 8.5 * pulse, 0xfacc15, 0.95);
   }
 
-  /** 前方にポップなスラッシュ軌跡（剣装備時は頭上〜前方に円形に広がる大斬撃リング＆円弧波）を描画する */
+  /** 前方にポップなスラッシュ軌跡（剣装備時は3連撃段数ごとの円弧波＆3段目フィニッシュ二重弧）を描画する */
   private updateWingSlashEffect(
     progress: number | null,
     dir: 1 | -1,
     isSword = false,
+    comboStep: 1 | 2 | 3 = 1,
   ): void {
     this.slashEffect.clear();
     if (progress === null) {
@@ -402,74 +427,111 @@ export class PenguinSpriteVisual implements ICharacterVisual {
     const alpha = progress < 0.65 ? 0.95 : Math.max(0, ((1 - progress) / 0.35) * 0.95);
 
     if (isSword) {
-      // 剣スラッシュ：背面には出さず、頭上(-110°)〜前方(0°)〜足元前(+110°)の220°円弧のみが同心円状に広がる
+      // 剣3連撃スラッシュ：1・2段目は220°円形弧、3段目は上下高さを保ったまま前方（横半径）へグッと伸びる楕円円弧
       const ease = 1 - Math.pow(1 - progress, 2.2);
-      const cx = (12 + ease * 8) * dir;
-      const cy = -38;
-      const outerR = 22 + ease * 48; // 最大半径 70px
-      const innerR = outerR * (0.46 + progress * 0.3);
+      const isFinisher = comboStep === 3;
+      const cx = (12 + ease * (isFinisher ? 12 : 8)) * dir;
+      const cy = comboStep === 2 ? -34 : -38;
+      const outerRY = 22 + ease * (isFinisher ? 50 : 48); // 縦半径（1・2段目と同等）
+      const outerRX = isFinisher ? outerRY * 1.62 : outerRY; // 3段目のみ前方（横方向）へ約1.6倍に楕円伸長
+      const innerRatio = 0.46 + progress * 0.3;
+      const innerRX = outerRX * innerRatio;
+      const innerRY = outerRY * innerRatio;
 
-      const startDeg = -110;
-      const endDeg = 110; // 合計 220°（頭上〜前方〜足元前のみ、後ろ側なし）
-      const steps = 18;
+      const startDeg = comboStep === 2 ? -105 : isFinisher ? -112 : -110;
+      const endDeg = comboStep === 2 ? 105 : isFinisher ? 112 : 110;
+      const steps = 20;
 
-      // 1. 220°扇形の淡い拡大オーラ波（360°の円は描かず前〜頭上の220°のみ）
+      const fanColor = comboStep === 2 ? 0x2dd4bf : isFinisher ? 0xf59e0b : 0x38bdf8;
+      const bladeFill = comboStep === 2 ? 0xccfbf1 : isFinisher ? 0xfef08a : 0xe0f2fe;
+      const bladeStroke = comboStep === 2 ? 0x38bdf8 : isFinisher ? 0xf97316 : 0xfacc15;
+
+      // 1. 扇形の淡い拡大オーラ波（3段目は前方に伸びる楕円扇形）
       const fanPoly: number[] = [];
       for (let i = 0; i <= steps; i++) {
         const rad = ((startDeg + ((endDeg - startDeg) * i) / steps) * Math.PI) / 180;
         fanPoly.push(
-          cx + Math.cos(rad) * outerR * dir,
-          cy + Math.sin(rad) * outerR,
+          cx + Math.cos(rad) * outerRX * dir,
+          cy + Math.sin(rad) * outerRY,
         );
       }
-      const fanInnerR = Math.max(10, innerR * 0.55);
+      const fanInnerRX = Math.max(10, innerRX * 0.55);
+      const fanInnerRY = Math.max(10, innerRY * 0.55);
       for (let i = steps; i >= 0; i--) {
         const rad = ((startDeg + ((endDeg - startDeg) * i) / steps) * Math.PI) / 180;
         fanPoly.push(
-          cx + Math.cos(rad) * fanInnerR * dir,
-          cy + Math.sin(rad) * fanInnerR,
+          cx + Math.cos(rad) * fanInnerRX * dir,
+          cy + Math.sin(rad) * fanInnerRY,
         );
       }
       this.slashEffect
         .poly(fanPoly)
-        .fill({ color: 0x38bdf8, alpha: alpha * 0.18 });
+        .fill({ color: fanColor, alpha: alpha * (isFinisher ? 0.26 : 0.18) });
 
-      // 2. 両端がシャープに細くなる 220° 三日月ブレード円弧波
+      // 2. 両端がシャープに細くなる三日月ブレード円弧波（3段目は前方楕円弧）
       const arcPoly: number[] = [];
       for (let i = 0; i <= steps; i++) {
         const deg = startDeg + ((endDeg - startDeg) * i) / steps;
         const rad = (deg * Math.PI) / 180;
         arcPoly.push(
-          cx + Math.cos(rad) * outerR * dir,
-          cy + Math.sin(rad) * outerR,
+          cx + Math.cos(rad) * outerRX * dir,
+          cy + Math.sin(rad) * outerRY,
         );
       }
       for (let i = steps; i >= 0; i--) {
         const t = i / steps;
         const deg = startDeg + (endDeg - startDeg) * t;
         const rad = (deg * Math.PI) / 180;
-        // 両端 (t=0, t=1) で outerR に収束し、中央付近で厚みを持つ美しい三日月円弧
         const thicknessT = Math.sin(t * Math.PI);
-        const rIn = outerR - (outerR - innerR) * thicknessT;
+        const rInX = outerRX - (outerRX - innerRX) * thicknessT;
+        const rInY = outerRY - (outerRY - innerRY) * thicknessT;
         arcPoly.push(
-          cx + Math.cos(rad) * rIn * dir,
-          cy + Math.sin(rad) * rIn,
+          cx + Math.cos(rad) * rInX * dir,
+          cy + Math.sin(rad) * rInY,
         );
       }
 
       this.slashEffect
         .poly(arcPoly)
-        .fill({ color: 0xe0f2fe, alpha: alpha * 0.86 })
-        .stroke({ color: 0xfacc15, width: 2.5, alpha: alpha * 0.94 });
+        .fill({ color: bladeFill, alpha: alpha * 0.88 })
+        .stroke({ color: bladeStroke, width: isFinisher ? 3.2 : 2.5, alpha: alpha * 0.96 });
 
-      // 3. 220°円弧の前方〜頭上外周に弾けるお星さま
-      const starAnglesDeg = [-92, -38, 12, 64];
+      // 3段目フィニッシュは内側にもう1本純白〜シアンの楕円弧を重ねて伸びと迫力を強調
+      if (isFinisher) {
+        const subOuterRX = outerRX * 0.8;
+        const subOuterRY = outerRY * 0.8;
+        const subInnerRX = subOuterRX * 0.72;
+        const subInnerRY = subOuterRY * 0.72;
+        const arc2: number[] = [];
+        for (let i = 0; i <= steps; i++) {
+          const rad = ((startDeg + ((endDeg - startDeg) * i) / steps) * Math.PI) / 180;
+          arc2.push(
+            cx + Math.cos(rad) * subOuterRX * dir,
+            cy + Math.sin(rad) * subOuterRY,
+          );
+        }
+        for (let i = steps; i >= 0; i--) {
+          const t = i / steps;
+          const rad = ((startDeg + ((endDeg - startDeg) * i) / steps) * Math.PI) / 180;
+          const thick = Math.sin(t * Math.PI);
+          const rInX = subOuterRX - (subOuterRX - subInnerRX) * thick;
+          const rInY = subOuterRY - (subOuterRY - subInnerRY) * thick;
+          arc2.push(cx + Math.cos(rad) * rInX * dir, cy + Math.sin(rad) * rInY);
+        }
+        this.slashEffect.poly(arc2).fill({ color: 0xffffff, alpha: alpha * 0.76 });
+      }
+
+      // 3. 円弧（楕円弧）外周に弾けるお星さま（2段目は逆回転、3段目は前方先端まで豪華に配置）
+      const starAnglesDeg = isFinisher
+        ? [-96, -52, -14, 18, 56, 96]
+        : [-92, -38, 12, 64];
+      const spinSign = comboStep === 2 ? -1 : 1;
       for (let i = 0; i < starAnglesDeg.length; i++) {
-        const rad = ((starAnglesDeg[i]! + progress * 16) * Math.PI) / 180;
-        const sr = outerR + 3;
-        const sx = cx + Math.cos(rad) * sr * dir;
-        const sy = cy + Math.sin(rad) * sr;
-        const starSize = i % 2 === 0 ? 8.5 : 6.5;
+        const rad = ((starAnglesDeg[i]! + progress * 18 * spinSign) * Math.PI) / 180;
+        const pad = isFinisher ? 5 : 3;
+        const sx = cx + Math.cos(rad) * (outerRX + pad) * dir;
+        const sy = cy + Math.sin(rad) * (outerRY + pad);
+        const starSize = (isFinisher ? 10 : 8.5) - (i % 2) * 2;
         this.drawDiamondStar(this.slashEffect, sx, sy, starSize, 0xffffff, alpha);
         this.drawDiamondStar(
           this.slashEffect,

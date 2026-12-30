@@ -26,10 +26,12 @@ import {
 
 /**
  * 攻撃スロット識別子。
- * - 'normal': 通常攻撃（羽スイング）
- * - 'special1' / 'special2': 条件解放で利用可能になる将来の特殊攻撃2ボタン用スロット
+ * - 'normal': 通常攻撃（羽スイング / 剣3連撃）
+ * - 'special1': 炎（火炎放射）
+ * - 'special2': 氷（フロストランス）
+ * - 'special3': 雷（サンダーチェイン）
  */
-export type AttackSlotId = 'normal' | 'special1' | 'special2';
+export type AttackSlotId = 'normal' | 'special1' | 'special2' | 'special3';
 
 /**
  * プレイヤーが進入できないステージ左右端の外周境界。
@@ -96,11 +98,14 @@ export class Player {
   private airJumpCount = 0;
   private worldBounds: PlayerWorldBounds | null = null;
 
-  /** 攻撃アクション管理（通常攻撃／剣スラッシュ＋将来の特殊攻撃スロット拡張用） */
+  /** 攻撃アクション管理（通常攻撃／剣3連撃＋3属性特殊攻撃スロット） */
   private readonly unlockedSpecialSlots = new Set<Exclude<AttackSlotId, 'normal'>>();
   private swordEquipped = false;
   private activeAttackSlot: AttackSlotId | null = null;
   private activeAttackIsSword = false;
+  private swordComboStep: 1 | 2 | 3 = 1;
+  private swordComboResetTimer = 0;
+  private swordComboBuffered = false;
   private attackFacing: 1 | -1 = 1;
   private attackElapsed = 0;
   private attackStartupDuration = 0;
@@ -113,6 +118,9 @@ export class Player {
   private pendingSwordDrop: { x: number; y: number; launchDir: -1 | 1 } | null = null;
   private pendingShockwave: { x: number; y: number; direction: 1 | -1 } | null = null;
   private pendingFlameBreath: { originX: number; originY: number; direction: 1 | -1 } | null = null;
+  private pendingIceAttack: { originX: number; originY: number; direction: 1 | -1 } | null = null;
+  private pendingThunderAttack: { originX: number; originY: number; direction: 1 | -1 } | null =
+    null;
   private specialAttackCooldownTimer = 0;
 
   private visual: ICharacterVisual;
@@ -172,6 +180,11 @@ export class Player {
     return this.activeAttackSlot === 'normal' && this.activeAttackIsSword;
   }
 
+  /** 現在（または直前）の剣3連撃コンボ段数 (1 | 2 | 3) */
+  public get currentSwordComboStep(): 1 | 2 | 3 {
+    return this.swordComboStep;
+  }
+
   /** 剣の溜め進行度 (0.0 ~ 1.0、1.0 で衝撃波発射準備完了) */
   public get swordChargeProgress(): number {
     if (
@@ -222,6 +235,28 @@ export class Player {
     return ev;
   }
 
+  /** 特殊攻撃2（氷攻撃：フロストランス）の発射イベントを1回取り出す */
+  public consumePendingIceAttack(): {
+    originX: number;
+    originY: number;
+    direction: 1 | -1;
+  } | null {
+    const ev = this.pendingIceAttack;
+    this.pendingIceAttack = null;
+    return ev;
+  }
+
+  /** 特殊攻撃3（雷攻撃：サンダーチェイン）の発射イベントを1回取り出す */
+  public consumePendingThunderAttack(): {
+    originX: number;
+    originY: number;
+    direction: 1 | -1;
+  } | null {
+    const ev = this.pendingThunderAttack;
+    this.pendingThunderAttack = null;
+    return ev;
+  }
+
   /** いずれかの特殊攻撃を習得しており MP ゲージが表示される状態か */
   public get hasMpGauge(): boolean {
     return this.unlockedSpecialSlots.size > 0;
@@ -232,9 +267,14 @@ export class Player {
     return this.unlockedSpecialSlots.has('special1');
   }
 
-  /** 特殊攻撃2を習得済みか */
+  /** 特殊攻撃2（氷攻撃）を習得済みか */
   public get isSpecial2Unlocked(): boolean {
     return this.unlockedSpecialSlots.has('special2');
+  }
+
+  /** 特殊攻撃3（雷攻撃）を習得済みか */
+  public get isSpecial3Unlocked(): boolean {
+    return this.unlockedSpecialSlots.has('special3');
   }
 
   /** 唐辛子を食べて特殊攻撃1「火炎放射」を永続習得する（初回習得時は MP を満タンにする） */
@@ -242,6 +282,26 @@ export class Player {
     const wasUnlocked = this.unlockedSpecialSlots.has('special1');
     const hadAnySkill = this.unlockedSpecialSlots.size > 0;
     this.unlockedSpecialSlots.add('special1');
+    if (!wasUnlocked && !hadAnySkill) {
+      this.mp = this.maxMp;
+    }
+  }
+
+  /** 特殊攻撃2「氷攻撃」を永続習得する（初回スキル習得時は MP を満タンにする） */
+  public unlockSpecial2(): void {
+    const wasUnlocked = this.unlockedSpecialSlots.has('special2');
+    const hadAnySkill = this.unlockedSpecialSlots.size > 0;
+    this.unlockedSpecialSlots.add('special2');
+    if (!wasUnlocked && !hadAnySkill) {
+      this.mp = this.maxMp;
+    }
+  }
+
+  /** 特殊攻撃3「雷攻撃」を永続習得する（初回スキル習得時は MP を満タンにする） */
+  public unlockSpecial3(): void {
+    const wasUnlocked = this.unlockedSpecialSlots.has('special3');
+    const hadAnySkill = this.unlockedSpecialSlots.size > 0;
+    this.unlockedSpecialSlots.add('special3');
     if (!wasUnlocked && !hadAnySkill) {
       this.mp = this.maxMp;
     }
@@ -337,7 +397,12 @@ export class Player {
     this.pendingSwordDrop = null;
     this.pendingShockwave = null;
     this.pendingFlameBreath = null;
+    this.pendingIceAttack = null;
+    this.pendingThunderAttack = null;
     this.specialAttackCooldownTimer = 0;
+    this.swordComboStep = 1;
+    this.swordComboResetTimer = 0;
+    this.swordComboBuffered = false;
     this.resetSwordCharge();
 
     this.coyoteTimer = 0;
@@ -457,6 +522,7 @@ export class Player {
         powerUpRemaining: this.mikanPowerTimer,
         hasSword: this.swordEquipped,
         attackIsSword: this.activeAttackIsSword,
+        swordComboStep: this.swordComboStep,
         swordChargeProgress: this.swordChargeProgress,
       },
       0,
@@ -518,6 +584,12 @@ export class Player {
     if (this.specialAttackCooldownTimer > 0) {
       this.specialAttackCooldownTimer = Math.max(0, this.specialAttackCooldownTimer - dt);
     }
+    if (this.swordComboResetTimer > 0 && this.activeAttackSlot === null) {
+      this.swordComboResetTimer = Math.max(0, this.swordComboResetTimer - dt);
+      if (this.swordComboResetTimer <= 0) {
+        this.swordComboStep = 1;
+      }
+    }
 
     // 2. 接地中はコヨーテタイムを満タンに維持し空中ジャンプ回数をリセット（被弾硬直中を除く）
     if (this.grounded && !this.isHurtStunned) {
@@ -537,11 +609,17 @@ export class Player {
 
       if (input.isJustPressed('attack')) {
         if (this.swordEquipped) {
-          // 剣装備時は溜め始めに素振りが出ないよう、押下で溜め開始→離した瞬間に通常斬撃または衝撃波を発動する
-          if (this.attackCooldownTimer <= 0 && this.activeAttackSlot === null) {
-            this.swordCharging = true;
-            this.swordChargeTimer = 0;
+          // 剣装備時は押した瞬間に即座に斬撃（3連撃）を発動し、そのまま押し続ければ溜めへ移行する
+          const started = this.tryStartAttack('normal');
+          if (!started && this.activeAttackSlot === 'normal' && this.activeAttackIsSword) {
+            // 1・2段目の振り終わり直前に押された場合は次段コンボを先行入力予約する
+            if (this.swordComboStep < 3) {
+              this.swordComboBuffered = true;
+            }
           }
+          // 長押しによる衝撃波チャージも同時開始
+          this.swordCharging = true;
+          this.swordChargeTimer = 0;
         } else {
           this.tryStartAttack('normal');
         }
@@ -549,6 +627,19 @@ export class Player {
         this.tryStartAttack('special1');
       } else if (input.isJustPressed('special2')) {
         this.tryStartAttack('special2');
+      } else if (input.isJustPressed('special3')) {
+        this.tryStartAttack('special3');
+      }
+
+      // 先行入力された剣コンボの自動消化
+      if (
+        this.swordComboBuffered &&
+        this.swordEquipped &&
+        this.activeAttackSlot === null &&
+        this.attackCooldownTimer <= 0
+      ) {
+        this.swordComboBuffered = false;
+        this.tryStartAttack('normal');
       }
     }
 
@@ -606,6 +697,7 @@ export class Player {
         powerUpRemaining: this.mikanPowerTimer,
         hasSword: this.swordEquipped,
         attackIsSword: this.activeAttackIsSword,
+        swordComboStep: this.swordComboStep,
         swordChargeProgress: this.swordChargeProgress,
       },
       dt,
@@ -630,18 +722,63 @@ export class Player {
       this.attackElapsed = 0;
 
       if (useSword) {
+        // 3連撃コンボ段数を決定（受付猶予中なら 1→2→3 へ派生、それ以外は 1 段目）
+        const nextStep: 1 | 2 | 3 =
+          this.swordComboResetTimer > 0
+            ? this.swordComboStep === 1
+              ? 2
+              : this.swordComboStep === 2
+                ? 3
+                : 1
+            : 1;
+        this.swordComboStep = nextStep;
+        this.swordComboResetTimer = nextStep < 3 ? PLAYER_CONFIG.swordComboWindow : 0;
+        this.swordComboBuffered = false;
+
         this.attackStartupDuration = PLAYER_CONFIG.swordSlashStartup;
-        this.attackActiveDuration = PLAYER_CONFIG.swordSlashActive;
-        this.attackCooldownTimer = PLAYER_CONFIG.swordSlashCooldown;
+        this.attackActiveDuration =
+          nextStep === 3
+            ? PLAYER_CONFIG.swordSlashActive + 0.03
+            : PLAYER_CONFIG.swordSlashActive - 0.02;
+        this.attackCooldownTimer =
+          nextStep === 1
+            ? PLAYER_CONFIG.swordCombo1Cooldown
+            : nextStep === 2
+              ? PLAYER_CONFIG.swordCombo2Cooldown
+              : PLAYER_CONFIG.swordCombo3Cooldown;
+
+        // 2段目・3段目は地上なら前方へ軽く踏み込んで手触りを強調する
+        if (this.grounded) {
+          if (nextStep === 2) {
+            this.vx = this.attackFacing * Math.max(Math.abs(this.vx), PLAYER_CONFIG.swordCombo2StepSpeed);
+          } else if (nextStep === 3) {
+            this.vx = this.attackFacing * Math.max(Math.abs(this.vx), PLAYER_CONFIG.swordCombo3StepSpeed);
+          }
+        }
+
+        const kbScaleX =
+          nextStep === 1
+            ? PLAYER_CONFIG.swordCombo1KnockbackX
+            : nextStep === 2
+              ? PLAYER_CONFIG.swordCombo2KnockbackX
+              : PLAYER_CONFIG.swordCombo3KnockbackX;
+        const kbScaleY =
+          nextStep === 1
+            ? PLAYER_CONFIG.swordCombo1KnockbackY
+            : nextStep === 2
+              ? PLAYER_CONFIG.swordCombo2KnockbackY
+              : PLAYER_CONFIG.swordCombo3KnockbackY;
 
         this.attackInstanceCounter++;
         this.currentAttackHitbox = createHitbox({
           instanceId: `sword-slash-${this.attackInstanceCounter}`,
-          skillId: 'sword-slash',
+          skillId: `sword-slash-${nextStep}`,
           faction: 'player',
-          rect: this.computeNormalAttackRect(true),
+          rect: this.computeNormalAttackRect(true, nextStep),
           damage: PLAYER_CONFIG.swordSlashDamage,
           knockbackDirX: this.attackFacing,
+          knockbackScaleX: kbScaleX,
+          knockbackScaleY: kbScaleY,
           oncePerSwing: true,
         });
       } else {
@@ -680,7 +817,38 @@ export class Player {
       return true;
     }
 
-    // special2 は今後の特殊攻撃実装時にここへ分岐を追加する
+    if (slot === 'special2') {
+      if (this.specialAttackCooldownTimer > 0) return false;
+      const cost = PLAYER_CONFIG.iceAttackMpCost;
+      if (this.mp < cost) return false;
+
+      this.mp -= cost;
+      this.specialAttackCooldownTimer = PLAYER_CONFIG.iceAttackCooldown;
+      const originX = this.facing === 1 ? this.x + this.width + 2 : this.x - 2;
+      const originY = this.y + Math.round(this.height * 0.42);
+      this.pendingIceAttack = {
+        originX,
+        originY,
+        direction: this.facing,
+      };
+      return true;
+    }
+
+    if (slot === 'special3') {
+      if (this.specialAttackCooldownTimer > 0) return false;
+      const cost = PLAYER_CONFIG.thunderAttackMpCost;
+      if (this.mp < cost) return false;
+
+      this.mp -= cost;
+      this.specialAttackCooldownTimer = PLAYER_CONFIG.thunderAttackCooldown;
+      this.pendingThunderAttack = {
+        originX: this.centerX,
+        originY: this.centerY,
+        direction: this.facing,
+      };
+      return true;
+    }
+
     return false;
   }
 
@@ -846,6 +1014,7 @@ export class Player {
     if (this.currentAttackHitbox) {
       this.currentAttackHitbox.rect = this.computeNormalAttackRect(
         this.activeAttackIsSword,
+        this.swordComboStep,
       );
     }
   }
@@ -876,13 +1045,17 @@ export class Player {
       return;
     }
 
-    // 攻撃ボタンが離された瞬間：短押しなら通常の剣スラッシュのみ、溜め完了なら剣スラッシュ＋前方衝撃波を放つ
+    // 攻撃ボタンが離された瞬間：溜め完了時のみ前方衝撃波を放つ（短押し時は押下時に即斬撃済み）
     const wasReady = this.swordChargeTimer >= PLAYER_CONFIG.swordChargeDuration;
     this.resetSwordCharge();
 
-    this.tryStartAttack('normal');
-
     if (wasReady) {
+      // 溜め解放時はフィニッシュ風に斬撃モーションも同時再生して衝撃波を飛ばす
+      this.attackCooldownTimer = 0;
+      this.cancelAttack();
+      this.swordComboResetTimer = 0;
+      this.tryStartAttack('normal');
+
       const waveW = PLAYER_CONFIG.swordShockwaveWidth;
       const waveH = PLAYER_CONFIG.swordShockwaveHeight;
       const dir = this.facing;
@@ -898,8 +1071,26 @@ export class Player {
     }
   }
 
-  /** プレイヤーの現在位置と攻撃向きから羽スイング（または2倍範囲の剣スラッシュ）の Hitbox 矩形を算出する */
-  private computeNormalAttackRect(isSword: boolean): Rect {
+  /** プレイヤーの現在位置と攻撃向きから羽スイング（または剣3連撃スラッシュ）の Hitbox 矩形を算出する */
+  private computeNormalAttackRect(isSword: boolean, comboStep: 1 | 2 | 3 = 1): Rect {
+    if (isSword && comboStep === 3) {
+      // 3段目フィニッシュ：円形ではなく前方へ長く突き出す横長楕円攻撃範囲
+      const hitW = PLAYER_CONFIG.swordCombo3Width;
+      const hitH = PLAYER_CONFIG.swordCombo3Height;
+      const offsetX = PLAYER_CONFIG.swordCombo3OffsetX;
+      const offsetY = PLAYER_CONFIG.swordCombo3OffsetY;
+      const hitX =
+        this.attackFacing === 1
+          ? this.x + this.width - offsetX
+          : this.x + offsetX - hitW;
+      return {
+        x: hitX,
+        y: this.y + offsetY,
+        width: hitW,
+        height: hitH,
+      };
+    }
+
     const hitW = isSword ? PLAYER_CONFIG.swordSlashWidth : PLAYER_CONFIG.wingSwingWidth;
     const hitH = isSword ? PLAYER_CONFIG.swordSlashHeight : PLAYER_CONFIG.wingSwingHeight;
     const offsetX = isSword

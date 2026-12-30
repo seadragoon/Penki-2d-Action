@@ -23,6 +23,10 @@ export interface Hitbox {
   readonly damage: number;
   /** ノックバック水平方向の指定（1: 右, -1: 左, 0: 双方の中心座標から自動算出） */
   readonly knockbackDirX: -1 | 0 | 1;
+  /** ノックバック水平速度の倍率（既定 1.0、剣3連撃のフィニッシュ等で強調） */
+  readonly knockbackScaleX: number;
+  /** ノックバック垂直速度の倍率（既定 1.0） */
+  readonly knockbackScaleY: number;
   /**
    * true（既定）の場合、同一 instanceId の攻撃は同じ対象に1回だけヒットする（多段ヒット防止）。
    * トゲや敵の接触判定など継続ダメージ源では false を指定し、相手の無敵時間で間隔を制御する。
@@ -40,6 +44,8 @@ export interface CreateHitboxParams {
   rect: Rect;
   damage: number;
   knockbackDirX?: -1 | 0 | 1;
+  knockbackScaleX?: number;
+  knockbackScaleY?: number;
   oncePerSwing?: boolean;
 }
 
@@ -65,6 +71,10 @@ export interface CombatHitEvent {
   readonly damage: number;
   /** 被弾側が吹き飛ぶ水平方向 (-1: 左, 1: 右) */
   readonly knockbackDir: -1 | 1;
+  /** ノックバック水平倍率 */
+  readonly knockbackScaleX: number;
+  /** ノックバック垂直倍率 */
+  readonly knockbackScaleY: number;
 }
 
 /** Hitbox オブジェクトを既定値付きで生成するヘルパー */
@@ -76,6 +86,8 @@ export function createHitbox(params: CreateHitboxParams): Hitbox {
     rect: params.rect,
     damage: params.damage,
     knockbackDirX: params.knockbackDirX ?? 0,
+    knockbackScaleX: params.knockbackScaleX ?? 1,
+    knockbackScaleY: params.knockbackScaleY ?? 1,
     oncePerSwing: params.oncePerSwing ?? true,
     hitEntityIds: new Set<string>(),
   };
@@ -124,6 +136,8 @@ export function resolveCombatHits(
         hurtbox,
         damage: hitbox.damage,
         knockbackDir,
+        knockbackScaleX: hitbox.knockbackScaleX,
+        knockbackScaleY: hitbox.knockbackScaleY,
       });
     }
   }

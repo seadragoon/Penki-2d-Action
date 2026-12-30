@@ -303,3 +303,217 @@ export function emitFlameBreathParticles(
     });
   }
 }
+
+/** 剣3連撃フィニッシュヒット時の豪快な二重衝撃リング＆ゴールドスタースプラッシュ */
+export function emitSwordFinisherHitEffect(
+  particles: ParticleSystem,
+  x: number,
+  y: number,
+  knockbackDir: -1 | 1,
+): void {
+  particles.spawn({
+    x,
+    y,
+    sizeStart: 12,
+    sizeEnd: 52,
+    alphaStart: 0.96,
+    alphaEnd: 0,
+    color: 0xfacc15,
+    lifetime: 0.28,
+    shape: 'ring',
+    ringWidth: 3.8,
+  });
+  particles.spawn({
+    x,
+    y,
+    sizeStart: 8,
+    sizeEnd: 36,
+    alphaStart: 0.92,
+    alphaEnd: 0,
+    color: 0x38bdf8,
+    lifetime: 0.22,
+    shape: 'ring',
+    ringWidth: 2.6,
+  });
+
+  const colors = [0xfef08a, 0xfacc15, 0x38bdf8, 0xffffff];
+  for (let i = 0; i < 12; i++) {
+    const spread = (Math.random() - 0.5) * 1.4;
+    const speed = 150 + Math.random() * 140;
+    particles.spawn({
+      x,
+      y,
+      vx: knockbackDir * Math.cos(spread) * speed,
+      vy: Math.sin(spread) * speed - 40,
+      gravity: 300,
+      drag: 3.8,
+      sizeStart: 10.5,
+      sizeEnd: 2,
+      color: colors[i % colors.length]!,
+      lifetime: 0.34 + Math.random() * 0.14,
+      shape: i % 3 === 0 ? 'circle' : 'star',
+      rotationSpeed: knockbackDir * 10,
+    });
+  }
+}
+
+/** 氷攻撃（フロストランス）の飛行中に上下へ広がる冷気ミスト＆氷晶スターを毎フレーム放出する */
+export function emitIceTrailParticles(
+  particles: ParticleSystem,
+  x: number,
+  y: number,
+  direction: 1 | -1,
+): void {
+  // 1. 上下へふわっと散らばる氷晶スター
+  for (let i = 0; i < 2; i++) {
+    const side = i === 0 ? -1 : 1;
+    particles.spawn({
+      x: x - direction * (4 + Math.random() * 18),
+      y: y + side * (8 + Math.random() * 18),
+      vx: -direction * (25 + Math.random() * 55),
+      vy: side * (32 + Math.random() * 48),
+      gravity: 15,
+      drag: 3.4,
+      sizeStart: 5 + Math.random() * 3,
+      sizeEnd: 1.2,
+      alphaStart: 0.96,
+      color: i === 0 ? 0xffffff : 0x7dd3fc,
+      lifetime: 0.28 + Math.random() * 0.14,
+      shape: 'star',
+      rotationSpeed: direction * side * 9,
+    });
+  }
+
+  // 2. 上下に広がる濃いめの冷気ミストクラウド（凍てつく空気感）
+  for (let m = 0; m < 2; m++) {
+    const side = m === 0 ? -1 : 1;
+    particles.spawn({
+      x: x - direction * (6 + Math.random() * 14),
+      y: y + side * (6 + Math.random() * 16),
+      vx: -direction * (15 + Math.random() * 30),
+      vy: side * (45 + Math.random() * 40),
+      drag: 4.2,
+      sizeStart: 8 + Math.random() * 5,
+      sizeEnd: 20,
+      alphaStart: 0.42,
+      alphaEnd: 0,
+      color: m === 0 ? 0xe0f2fe : 0xbae6fd,
+      lifetime: 0.36 + Math.random() * 0.14,
+      shape: 'circle',
+    });
+  }
+}
+
+/** 氷攻撃の着弾・凍結・氷砕け時のクリスタル飛散バースト */
+export function emitIceBurstEffect(
+  particles: ParticleSystem,
+  x: number,
+  y: number,
+  shatter = false,
+): void {
+  particles.spawn({
+    x,
+    y,
+    sizeStart: 8,
+    sizeEnd: shatter ? 46 : 36,
+    alphaStart: 0.94,
+    alphaEnd: 0,
+    color: 0x38bdf8,
+    lifetime: 0.24,
+    shape: 'ring',
+    ringWidth: shatter ? 3.4 : 2.6,
+  });
+
+  const count = shatter ? 14 : 9;
+  const colors = [0xffffff, 0xe0f2fe, 0x7dd3fc, 0x0ea5e9];
+  for (let i = 0; i < count; i++) {
+    const angle = (i / count) * Math.PI * 2 + Math.random() * 0.35;
+    const speed = (shatter ? 155 : 105) + Math.random() * 85;
+    particles.spawn({
+      x,
+      y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 35,
+      gravity: 420,
+      drag: 3.5,
+      sizeStart: shatter ? 9.5 : 7.5,
+      sizeEnd: 1.8,
+      color: colors[i % colors.length]!,
+      lifetime: 0.34 + Math.random() * 0.16,
+      shape: i % 2 === 0 ? 'star' : 'circle',
+      rotationSpeed: (i % 2 === 0 ? 1 : -1) * 9,
+    });
+  }
+}
+
+/** 雷攻撃発動時の帯電オーラリング */
+export function emitThunderCastEffect(
+  particles: ParticleSystem,
+  x: number,
+  y: number,
+): void {
+  particles.spawn({
+    x,
+    y,
+    sizeStart: 12,
+    sizeEnd: 58,
+    alphaStart: 0.9,
+    alphaEnd: 0,
+    color: 0xfef08a,
+    lifetime: 0.24,
+    shape: 'ring',
+    ringWidth: 3.2,
+  });
+  particles.spawn({
+    x,
+    y,
+    sizeStart: 16,
+    sizeEnd: 42,
+    alphaStart: 0.8,
+    alphaEnd: 0,
+    color: 0xa855f7,
+    lifetime: 0.2,
+    shape: 'ring',
+    ringWidth: 2.2,
+  });
+}
+
+/** 雷攻撃の落雷・連鎖着弾時の電撃スパークバースト */
+export function emitThunderImpactEffect(
+  particles: ParticleSystem,
+  x: number,
+  y: number,
+): void {
+  particles.spawn({
+    x,
+    y,
+    sizeStart: 10,
+    sizeEnd: 48,
+    alphaStart: 0.96,
+    alphaEnd: 0,
+    color: 0xfacc15,
+    lifetime: 0.22,
+    shape: 'ring',
+    ringWidth: 3.4,
+  });
+
+  const colors = [0xffffff, 0xfef08a, 0xfacc15, 0xc084fc];
+  for (let i = 0; i < 11; i++) {
+    const angle = (i / 11) * Math.PI * 2 + Math.random() * 0.3;
+    const speed = 135 + Math.random() * 110;
+    particles.spawn({
+      x,
+      y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 20,
+      gravity: 160,
+      drag: 5.5,
+      sizeStart: 8.5,
+      sizeEnd: 1.5,
+      color: colors[i % colors.length]!,
+      lifetime: 0.24 + Math.random() * 0.12,
+      shape: i % 2 === 0 ? 'star' : 'circle',
+      rotationSpeed: (i % 2 === 0 ? 1 : -1) * 14,
+    });
+  }
+}

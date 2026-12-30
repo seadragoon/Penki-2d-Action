@@ -1,22 +1,25 @@
 import type { InputManager } from './InputManager';
 
-export type ActionButtonType = 'attack' | 'jump' | 'special1' | 'special2';
+export type ActionButtonType = 'attack' | 'jump' | 'special1' | 'special2' | 'special3';
 
 export interface SpecialButtonsVisualState {
   special1Unlocked: boolean;
   special1Ready: boolean;
   special2Unlocked: boolean;
   special2Ready: boolean;
+  special3Unlocked?: boolean;
+  special3Ready?: boolean;
 }
 
 /**
  * スマートフォン・タブレット向けの仮想タッチコントローラー＆横持ち専用制御クラス。
  * - 左側: 丸型ジョイスティック（left / right / down アクション出力）
- * - 右側: ABXY ダイヤモンド4ボタン（マルチタッチ・指スライド対応）
- *   - A (右): 通常こうげき (`attack`)
- *   - B (下): ジャンプ (`jump`)
- *   - X (上): 特殊攻撃1 (`special1` — 火炎放射)
- *   - Y (左): 特殊攻撃2 (`special2` — 保留)
+ * - 右側: メインAB（大きめ）＋ 3属性ボタン（小さめ3連、マルチタッチ・指スライド対応）
+ *   - A (右下): 通常こうげき (`attack`)
+ *   - B (左下): ジャンプ (`jump`)
+ *   - 炎 (`special1` — 火炎放射)
+ *   - 氷 (`special2` — フロストランス)
+ *   - 雷 (`special3` — サンダーチェイン)
  * - 縦持ち（ポートレート）検出時は案内オーバーレイを表示し、横持ち専用とする
  */
 export class TouchControls {
@@ -68,27 +71,34 @@ export class TouchControls {
     this.joystickBase.appendChild(this.joystickKnob);
     this.joystickZone.appendChild(this.joystickBase);
 
-    // 右側：ABXY 4ボタン（A: 右, B: 下, X: 上, Y: 左）
+    // 右側：メインAB（大きめ）＋ 炎・氷・雷（小さめ3連）
     this.actionZone = document.createElement('div');
     this.actionZone.className = 'action-buttons-zone';
 
-    const btnA = TouchControls.createActionButton('a', 'A', 'ATK');
-    const btnB = TouchControls.createActionButton('b', 'B', 'JUMP');
-    const btnX = TouchControls.createActionButton('x', 'X', 'SP1');
-    const btnY = TouchControls.createActionButton('y', 'Y', 'SP2');
+    const btnA = TouchControls.createActionButton('action-btn--a', 'A', 'ATK');
+    const btnB = TouchControls.createActionButton('action-btn--b', 'B', 'JUMP');
+    const btnFire = TouchControls.createActionButton('action-btn--sp action-btn--fire', '🔥', '炎');
+    const btnIce = TouchControls.createActionButton('action-btn--sp action-btn--ice', '❄', '氷');
+    const btnThunder = TouchControls.createActionButton(
+      'action-btn--sp action-btn--thunder',
+      '⚡',
+      '雷',
+    );
 
     // 初期状態では特殊攻撃ボタンは未習得ロック表示
-    btnX.classList.add('is-locked');
-    btnY.classList.add('is-locked');
+    btnFire.classList.add('is-locked');
+    btnIce.classList.add('is-locked');
+    btnThunder.classList.add('is-locked');
 
     this.buttons = {
       attack: btnA,
       jump: btnB,
-      special1: btnX,
-      special2: btnY,
+      special1: btnFire,
+      special2: btnIce,
+      special3: btnThunder,
     };
 
-    this.actionZone.append(btnX, btnY, btnA, btnB);
+    this.actionZone.append(btnFire, btnIce, btnThunder, btnA, btnB);
     this.controlsRoot.append(this.joystickZone, this.actionZone);
 
     // 2. 縦持ち時の横画面案内オーバーレイ構築
@@ -116,23 +126,24 @@ export class TouchControls {
     return this.portraitBlocked;
   }
 
-  /** 特殊攻撃ボタン（X / Y）の習得状態・MP残量に応じた見た目を更新する */
+  /** 3属性ボタン（炎 / 氷 / 雷）の習得状態・MP残量に応じた見た目を更新する */
   public setSpecialButtonsState(state: SpecialButtonsVisualState): void {
     this.buttons.special1.classList.toggle('is-locked', !state.special1Unlocked);
     this.buttons.special1.classList.toggle(
       'is-depleted',
       state.special1Unlocked && !state.special1Ready,
     );
-    const sp1Sub = this.buttons.special1.querySelector('.action-btn__sub');
-    if (sp1Sub) {
-      sp1Sub.textContent = state.special1Unlocked ? '炎' : 'SP1';
-    }
 
     this.buttons.special2.classList.toggle('is-locked', !state.special2Unlocked);
     this.buttons.special2.classList.toggle(
       'is-depleted',
       state.special2Unlocked && !state.special2Ready,
     );
+
+    const sp3Unlocked = Boolean(state.special3Unlocked);
+    const sp3Ready = Boolean(state.special3Ready);
+    this.buttons.special3.classList.toggle('is-locked', !sp3Unlocked);
+    this.buttons.special3.classList.toggle('is-depleted', sp3Unlocked && !sp3Ready);
   }
 
   /** シーンに応じてゲームプレイ用仮想パッド（スティック＆ボタン）の表示可否を切り替える */
@@ -297,10 +308,9 @@ export class TouchControls {
     this.syncActionButtonsState();
   };
 
-  /** 指定座標が ABXY 4ボタンのいずれかの円形ヒット領域内にあるか判定する（重なり時は中心が近い方を優先） */
+  /** 指定座標が5ボタンのいずれかの円形ヒット領域内にあるか判定する（重なり時は中心が近い方を優先） */
   private hitTestActionButton(clientX: number, clientY: number): ActionButtonType | null {
-    const hitMargin = 8;
-    const order: ActionButtonType[] = ['attack', 'jump', 'special1', 'special2'];
+    const order: ActionButtonType[] = ['attack', 'jump', 'special1', 'special2', 'special3'];
 
     let closestAction: ActionButtonType | null = null;
     let closestDist = Number.POSITIVE_INFINITY;
@@ -308,6 +318,7 @@ export class TouchControls {
     for (const action of order) {
       const el = this.buttons[action];
       const dist = TouchControls.distanceToElementCenter(el, clientX, clientY);
+      const hitMargin = action === 'attack' || action === 'jump' ? 8 : 5;
       const radius = el.getBoundingClientRect().width * 0.5 + hitMargin;
       if (dist <= radius && dist < closestDist) {
         closestDist = dist;
@@ -324,6 +335,7 @@ export class TouchControls {
       jump: false,
       special1: false,
       special2: false,
+      special3: false,
     };
 
     for (const action of this.activeButtonPointers.values()) {
@@ -375,12 +387,12 @@ export class TouchControls {
   }
 
   private static createActionButton(
-    modifier: 'a' | 'b' | 'x' | 'y',
+    modifierClasses: string,
     mainLabel: string,
     subLabel: string,
   ): HTMLDivElement {
     const btn = document.createElement('div');
-    btn.className = `action-btn action-btn--${modifier}`;
+    btn.className = `action-btn ${modifierClasses}`;
     btn.innerHTML = `<span class="action-btn__key">${mainLabel}</span><span class="action-btn__sub">${subLabel}</span>`;
     return btn;
   }

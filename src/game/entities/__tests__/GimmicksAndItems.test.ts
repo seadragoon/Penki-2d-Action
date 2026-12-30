@@ -386,15 +386,8 @@ describe('ステージギミック（SpikeHazard / MovingPlatform / Checkpoint�
     expect(swordItem.tryCollectBy(player)).toBe(true);
     expect(player.hasSword).toBe(true);
 
-    // 2. 剣装備時はボタンを押している間は攻撃が出ず（溜め待機）、ボタンを離した瞬間に sword-slash が出る
+    // 2. 剣装備時はボタンを押した瞬間に即座に1段目（sword-slash-1）が発動する
     inp.setVirtualAction('attack', true);
-    player.fixedUpdate(DT, inp, [floor]);
-    inp.endFrame();
-    expect(player.isAttacking).toBe(false);
-    expect(player.getActiveHitboxes()).toHaveLength(0);
-
-    // 短押しで離すと通常の剣スラッシュが発動する
-    inp.setVirtualAction('attack', false);
     for (let f = 0; f < 3; f++) {
       player.fixedUpdate(DT, inp, [floor]);
       inp.endFrame();
@@ -403,13 +396,18 @@ describe('ステージギミック（SpikeHazard / MovingPlatform / Checkpoint�
     const activeHits = player.getActiveHitboxes();
     expect(activeHits).toHaveLength(1);
     const swordHit = activeHits[0]!;
-    expect(swordHit.skillId).toBe('sword-slash');
+    expect(swordHit.skillId).toBe('sword-slash-1');
+    expect(swordHit.damage).toBe(PLAYER_CONFIG.swordSlashDamage);
     expect(swordHit.rect.width).toBe(PLAYER_CONFIG.swordSlashWidth);
     expect(swordHit.rect.width).toBeGreaterThanOrEqual(PLAYER_CONFIG.wingSwingWidth * 2);
     // 頭上（プレイヤー上端 y より上）はカバーしつつ、背面（player.x より後ろ）には出ないこと
     expect(swordHit.rect.y).toBeLessThan(player.y - 30);
     expect(swordHit.rect.x).toBeGreaterThanOrEqual(player.x);
     expect(swordHit.rect.x).toBeLessThan(player.centerX);
+
+    inp.setVirtualAction('attack', false);
+    player.fixedUpdate(DT, inp, [floor]);
+    inp.endFrame();
 
     // 3. 被弾すると剣が外れ、ノックバックと逆方向にぴょーんと飛び出すイベントが発生する
     expect(player.takeDamage(1, -1)).toBe(true);
@@ -475,19 +473,20 @@ describe('ステージギミック（SpikeHazard / MovingPlatform / Checkpoint�
     inp.endFrame();
     expect(player.consumePendingShockwave()).toBeNull();
 
-    // 2. 剣装備中に押下中は攻撃が暴発せず、溜め完了未満（0.25秒）で離した場合は通常剣攻撃のみ出て衝撃波は出ない
+    // 2. 剣装備中は押下瞬間に即1段目が出つつ、溜め完了未満（0.25秒）で離しても衝撃波は出ない
     player.equipSword();
     inp.setVirtualAction('attack', true);
-    for (let f = 0; f < 15; f++) {
+    player.fixedUpdate(DT, inp, [floor]);
+    inp.endFrame();
+    expect(player.isAttacking).toBe(true);
+    for (let f = 1; f < 15; f++) {
       player.fixedUpdate(DT, inp, [floor]);
       inp.endFrame();
-      expect(player.isAttacking).toBe(false);
     }
     expect(player.isSwordChargeReady).toBe(false);
     inp.setVirtualAction('attack', false);
     player.fixedUpdate(DT, inp, [floor]);
     inp.endFrame();
-    expect(player.isAttacking).toBe(true);
     expect(player.consumePendingShockwave()).toBeNull();
 
     // 通常剣スラッシュのクールダウン終了まで進める

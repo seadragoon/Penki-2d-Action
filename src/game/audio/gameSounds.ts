@@ -15,11 +15,17 @@ export type GameSeId =
   | 'stomp'
   | 'attack'
   | 'sword-attack'
+  | 'sword-attack-2'
+  | 'sword-attack-3'
   | 'sword-charge-ready'
   | 'sword-shockwave'
   | 'sword-equip'
   | 'sword-drop'
   | 'flame-breath'
+  | 'ice-attack'
+  | 'ice-freeze'
+  | 'ice-shatter'
+  | 'thunder-attack'
   | 'skill-learn'
   | 'chest-open'
   | 'enemy-hit'
@@ -97,14 +103,37 @@ export function registerDefaultGameSounds(soundManager: SoundManager): void {
     ]),
   );
 
-  // 3b. 剣スラッシュ攻撃（シャキーン☆ 伸びやかなクリスタル斬撃音）
+  // 3b. 剣スラッシュ攻撃 1段目（シャキーン☆ 軽快なクリスタル斬撃音）
   soundManager.registerBuffer(
     'sword-attack',
     'se',
-    synthesizeWav(0.22, [
-      { startSec: 0, durationSec: 0.14, freqStart: 850, freqEnd: 320, wave: 'noise', gain: 0.32 },
-      { startSec: 0, durationSec: 0.08, freqStart: 1046.5, freqEnd: 1567.98, wave: 'triangle', gain: 0.44 },
-      { startSec: 0.05, durationSec: 0.16, freqStart: 1567.98, freqEnd: 1174.66, wave: 'sine', gain: 0.36 },
+    synthesizeWav(0.2, [
+      { startSec: 0, durationSec: 0.12, freqStart: 850, freqEnd: 320, wave: 'noise', gain: 0.3 },
+      { startSec: 0, durationSec: 0.08, freqStart: 1046.5, freqEnd: 1480, wave: 'triangle', gain: 0.42 },
+      { startSec: 0.04, durationSec: 0.14, freqStart: 1480, freqEnd: 1174.66, wave: 'sine', gain: 0.34 },
+    ]),
+  );
+
+  // 3b-1. 剣スラッシュ攻撃 2段目（シュバッ☆ 少し高ピッチの逆袈裟斬り上げ）
+  soundManager.registerBuffer(
+    'sword-attack-2',
+    'se',
+    synthesizeWav(0.2, [
+      { startSec: 0, durationSec: 0.12, freqStart: 1050, freqEnd: 420, wave: 'noise', gain: 0.32 },
+      { startSec: 0, durationSec: 0.08, freqStart: 1174.66, freqEnd: 1760, wave: 'triangle', gain: 0.45 },
+      { startSec: 0.04, durationSec: 0.14, freqStart: 1760, freqEnd: 1396.91, wave: 'sine', gain: 0.38 },
+    ]),
+  );
+
+  // 3b-1b. 剣スラッシュ攻撃 3段目フィニッシュ（ズバァァン★ 重厚な風切り＋華やかな高音残響）
+  soundManager.registerBuffer(
+    'sword-attack-3',
+    'se',
+    synthesizeWav(0.32, [
+      { startSec: 0, durationSec: 0.2, freqStart: 1350, freqEnd: 240, wave: 'noise', gain: 0.42 },
+      { startSec: 0, durationSec: 0.11, freqStart: 587.33, freqEnd: 1174.66, wave: 'softSquare', gain: 0.3 },
+      { startSec: 0.03, durationSec: 0.14, freqStart: 1318.5, freqEnd: 2093.0, wave: 'triangle', gain: 0.48 },
+      { startSec: 0.1, durationSec: 0.21, freqStart: 2093.0, freqEnd: 1567.98, wave: 'sine', gain: 0.4 },
     ]),
   );
 
@@ -157,6 +186,50 @@ export function registerDefaultGameSounds(soundManager: SoundManager): void {
       { startSec: 0, durationSec: 0.54, freqStart: 520, freqEnd: 180, wave: 'noise', gain: 0.42, attackSec: 0.04 },
       { startSec: 0, durationSec: 0.42, freqStart: 190, freqEnd: 110, wave: 'softSquare', gain: 0.24, attackSec: 0.05 },
       { startSec: 0.06, durationSec: 0.36, freqStart: 320, freqEnd: 150, wave: 'noise', gain: 0.26, attackSec: 0.06 },
+    ]),
+  );
+
+  // 3e-2. 特殊攻撃2：氷攻撃フロストランス（ヒュィィン・キラーン❄ 澄んだ冷気発射音）
+  soundManager.registerBuffer(
+    'ice-attack',
+    'se',
+    synthesizeWav(0.36, [
+      { startSec: 0, durationSec: 0.22, freqStart: 1600, freqEnd: 780, wave: 'noise', gain: 0.26, attackSec: 0.02 },
+      { startSec: 0, durationSec: 0.14, freqStart: 1318.5, freqEnd: 2349.3, wave: 'sine', gain: 0.4 },
+      { startSec: 0.06, durationSec: 0.26, freqStart: 2093.0, freqEnd: 1567.98, wave: 'triangle', gain: 0.32 },
+    ]),
+  );
+
+  // 3e-3. 氷凍結音（カキィン❄ 氷結クリスタル音）
+  soundManager.registerBuffer(
+    'ice-freeze',
+    'se',
+    synthesizeWav(0.26, [
+      { startSec: 0, durationSec: 0.09, freqStart: 1760, freqEnd: 2637, wave: 'sine', gain: 0.42 },
+      { startSec: 0.05, durationSec: 0.2, freqStart: 2349.3, freqEnd: 1975.5, wave: 'triangle', gain: 0.34 },
+    ]),
+  );
+
+  // 3e-4. 氷砕け音（パリーン☆ 爽快な氷晶クラッシュ）
+  soundManager.registerBuffer(
+    'ice-shatter',
+    'se',
+    synthesizeWav(0.28, [
+      { startSec: 0, durationSec: 0.18, freqStart: 2400, freqEnd: 650, wave: 'noise', gain: 0.38 },
+      { startSec: 0, durationSec: 0.08, freqStart: 2637, freqEnd: 1318.5, wave: 'sine', gain: 0.36 },
+      { startSec: 0.06, durationSec: 0.16, freqStart: 2093, freqEnd: 1046.5, wave: 'triangle', gain: 0.3 },
+    ]),
+  );
+
+  // 3e-5. 特殊攻撃3：雷攻撃サンダーチェイン（バリバリッ・ドゴォン⚡ 電撃＆落雷）
+  soundManager.registerBuffer(
+    'thunder-attack',
+    'se',
+    synthesizeWav(0.46, [
+      { startSec: 0, durationSec: 0.12, freqStart: 2200, freqEnd: 480, wave: 'noise', gain: 0.46 },
+      { startSec: 0.02, durationSec: 0.16, freqStart: 980, freqEnd: 140, wave: 'softSquare', gain: 0.38 },
+      { startSec: 0.08, durationSec: 0.32, freqStart: 420, freqEnd: 95, wave: 'noise', gain: 0.36, attackSec: 0.02 },
+      { startSec: 0.12, durationSec: 0.16, freqStart: 1760, freqEnd: 880, wave: 'softSquare', gain: 0.22 },
     ]),
   );
 

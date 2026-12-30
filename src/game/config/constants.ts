@@ -17,9 +17,10 @@ export const DEFAULT_KEY_BINDINGS: Record<string, string[]> = {
   nextStage: ['KeyN'],
   toggleMute: ['KeyM'],
   toggleDebug: ['F2'],
-  // 将来の条件付き特殊攻撃2ボタン用の予約アクション名（キーボード初期割り当て）
+  // 属性特殊攻撃3ボタン（炎 / 氷 / 雷）のキーボード割り当て
   special1: ['KeyC', 'KeyK'],
   special2: ['KeyV', 'KeyL'],
+  special3: ['KeyB', 'KeyI'],
 };
 
 /** プレイヤー物理・アクション調整パラメータ */
@@ -81,7 +82,7 @@ export const PLAYER_CONFIG = {
   wingSwingOffsetX: 6,
   wingSwingOffsetY: 8,
 
-  /** 剣装備時の通常攻撃（前方〜頭上の220°に円弧状に広がるソードスラッシュ）：背面判定なし */
+  /** 剣装備時の通常攻撃（3連撃コンボ：1・2段目は円弧、3段目は前方横長楕円フィニッシュ） */
   swordSlashStartup: 0.025,
   swordSlashActive: 0.17,
   swordSlashCooldown: 0.27,
@@ -90,6 +91,27 @@ export const PLAYER_CONFIG = {
   swordSlashHeight: 104,
   swordSlashOffsetX: 32,
   swordSlashOffsetY: -42,
+  /** 剣3段目（前方へ伸びる楕円円弧フィニッシュ）の当たり判定サイズとオフセット (px) */
+  swordCombo3Width: 158,
+  swordCombo3Height: 104,
+  swordCombo3OffsetX: 32,
+  swordCombo3OffsetY: -42,
+  /** 剣3連撃コンボ：攻撃終了後の次段受付猶予時間 (秒) */
+  swordComboWindow: 0.36,
+  /** 剣3連撃コンボ：各段のクールダウン (秒) */
+  swordCombo1Cooldown: 0.18,
+  swordCombo2Cooldown: 0.18,
+  swordCombo3Cooldown: 0.3,
+  /** 剣3連撃コンボ：各段のノックバック倍率（1・2段目は軽めで繋がりやすく、3段目でドカンと吹き飛ばす） */
+  swordCombo1KnockbackX: 0.6,
+  swordCombo1KnockbackY: 0.7,
+  swordCombo2KnockbackX: 0.65,
+  swordCombo2KnockbackY: 0.78,
+  swordCombo3KnockbackX: 2.25,
+  swordCombo3KnockbackY: 1.35,
+  /** 剣3連撃2段目・3段目の地上踏み込み速度補助 (px/s) */
+  swordCombo2StepSpeed: 120,
+  swordCombo3StepSpeed: 165,
 
   /** 剣の溜め攻撃（前方へ飛ばす衝撃波）：剣の前方リーチ(82px)の約3.1倍(256px)飛行、上下範囲は広げず前方胴体高さのみ */
   /** 攻撃ボタン長押しで溜め構え・エフェクトが見え始める秒数 */
@@ -130,7 +152,7 @@ export const PLAYER_CONFIG = {
   /** 通常攻撃（羽スイング・剣スラッシュ・衝撃波）が敵にヒットした際のMP回復量 */
   mpGainOnNormalHit: 1,
 
-  /** 特殊攻撃1：火炎放射（唐辛子で習得） */
+  /** 特殊攻撃1：火炎放射（唐辛子で習得）— 近〜中距離・高火力・面制圧 */
   flameBreathMpCost: 2,
   flameBreathDamage: 2,
   /** 火炎放射の持続時間 (秒) */
@@ -141,6 +163,41 @@ export const PLAYER_CONFIG = {
   flameBreathHeight: 54,
   /** 火炎放射後の再発動クールダウン (秒) */
   flameBreathCooldown: 0.45,
+
+  /** 特殊攻撃2：氷攻撃（フロストランス）— 長距離狙撃・敵貫通・凍結足止め */
+  iceAttackMpCost: 2,
+  iceAttackDamage: 1,
+  /** 氷槍の飛行速度 (px/s) */
+  iceAttackSpeed: 640,
+  /** 氷槍の最大射程 (px, 火炎放射の約2倍) */
+  iceAttackRange: 420,
+  /** 氷槍＋上下冷気帯の当たり判定サイズ (px) */
+  iceAttackWidth: 62,
+  iceAttackHeight: 52,
+  /** 通常敵の凍結時間 (秒) */
+  iceFreezeDuration: 2.5,
+  /** ボス敵の凍結短縮時間 (秒) */
+  iceBossFreezeDuration: 0.9,
+  /** 氷攻撃後の再発動クールダウン (秒) */
+  iceAttackCooldown: 0.42,
+
+  /** 特殊攻撃3：雷攻撃（サンダーチェイン）— 周囲＆上空カバー・即着弾・敵間連鎖＋感電しびれ */
+  thunderAttackMpCost: 2,
+  thunderAttackDamage: 1,
+  /** 最初のターゲットを捕捉する索敵半径 (px) */
+  thunderSearchRadius: 260,
+  /** 敵から次の敵へ連鎖する最大距離 (px) */
+  thunderChainRadius: 230,
+  /** 1回の発動で連鎖ヒットする最大敵数 */
+  thunderMaxTargets: 3,
+  /** 落雷ビジュアルの持続時間 (秒) */
+  thunderVisualDuration: 0.44,
+  /** 通常敵の感電しびれ時間 (秒) */
+  thunderShockDuration: 0.75,
+  /** ボス敵の感電短縮時間 (秒) */
+  thunderBossShockDuration: 0.35,
+  /** 雷攻撃後の再発動クールダウン (秒) */
+  thunderAttackCooldown: 0.48,
 } as const;
 
 /** 敵キャラクター共通およびタイプ別の物理・戦闘調整パラメータ */

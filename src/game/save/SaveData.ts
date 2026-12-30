@@ -6,8 +6,8 @@ export const SAVE_DATA_VERSION = 1;
 /** ブラウザ localStorage に保存する際のキー */
 export const SAVE_STORAGE_KEY = 'penki-2d-action:save-v1';
 
-/** 保存対象となる特殊攻撃スロットID */
-export type SavedSpecialSlotId = 'special1' | 'special2';
+/** 保存対象となる特殊攻撃スロットID（special1: 炎, special2: 氷, special3: 雷） */
+export type SavedSpecialSlotId = 'special1' | 'special2' | 'special3';
 
 /**
  * ブラウザの保存領域（localStorage）に軽量保存するゲーム進行データ。
@@ -82,7 +82,7 @@ export function cloneSaveData(data: SaveData): SaveData {
 }
 
 function isValidSpecialSlot(value: unknown): value is SavedSpecialSlotId {
-  return value === 'special1' || value === 'special2';
+  return value === 'special1' || value === 'special2' || value === 'special3';
 }
 
 function clampInt(value: unknown, min: number, max: number, fallback: number): number {
