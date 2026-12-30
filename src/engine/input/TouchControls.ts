@@ -11,6 +11,19 @@ export interface SpecialButtonsVisualState {
   special3Ready?: boolean;
 }
 
+type SpecialButtonType = 'special1' | 'special2' | 'special3';
+
+const SPECIAL_BUTTON_UNLOCKED_LABELS: Record<
+  SpecialButtonType,
+  { key: string; sub: string }
+> = {
+  special1: { key: '🔥', sub: '炎' },
+  special2: { key: '❄', sub: '氷' },
+  special3: { key: '⚡', sub: '雷' },
+};
+
+const LOCKED_BUTTON_LABEL = { key: '🔒', sub: '???' } as const;
+
 /**
  * スマートフォン・タブレット向けの仮想タッチコントローラー＆横持ち専用制御クラス。
  * - 左側: 丸型ジョイスティック（left / right / down アクション出力）
@@ -77,12 +90,21 @@ export class TouchControls {
 
     const btnA = TouchControls.createActionButton('action-btn--a', 'A', 'ATK');
     const btnB = TouchControls.createActionButton('action-btn--b', 'B', 'JUMP');
-    const btnFire = TouchControls.createActionButton('action-btn--sp action-btn--fire', '🔥', '炎');
-    const btnIce = TouchControls.createActionButton('action-btn--sp action-btn--ice', '❄', '氷');
+    // 初期状態では何の能力か分からないロック表示にする（習得後にアイコンと名前を解放）
+    const btnFire = TouchControls.createActionButton(
+      'action-btn--sp action-btn--fire',
+      LOCKED_BUTTON_LABEL.key,
+      LOCKED_BUTTON_LABEL.sub,
+    );
+    const btnIce = TouchControls.createActionButton(
+      'action-btn--sp action-btn--ice',
+      LOCKED_BUTTON_LABEL.key,
+      LOCKED_BUTTON_LABEL.sub,
+    );
     const btnThunder = TouchControls.createActionButton(
       'action-btn--sp action-btn--thunder',
-      '⚡',
-      '雷',
+      LOCKED_BUTTON_LABEL.key,
+      LOCKED_BUTTON_LABEL.sub,
     );
 
     // 初期状態では特殊攻撃ボタンは未習得ロック表示
@@ -128,22 +150,36 @@ export class TouchControls {
 
   /** 3属性ボタン（炎 / 氷 / 雷）の習得状態・MP残量に応じた見た目を更新する */
   public setSpecialButtonsState(state: SpecialButtonsVisualState): void {
-    this.buttons.special1.classList.toggle('is-locked', !state.special1Unlocked);
-    this.buttons.special1.classList.toggle(
-      'is-depleted',
-      state.special1Unlocked && !state.special1Ready,
+    this.updateSpecialButtonAppearance('special1', state.special1Unlocked, state.special1Ready);
+    this.updateSpecialButtonAppearance('special2', state.special2Unlocked, state.special2Ready);
+    this.updateSpecialButtonAppearance(
+      'special3',
+      Boolean(state.special3Unlocked),
+      Boolean(state.special3Ready),
     );
+  }
 
-    this.buttons.special2.classList.toggle('is-locked', !state.special2Unlocked);
-    this.buttons.special2.classList.toggle(
-      'is-depleted',
-      state.special2Unlocked && !state.special2Ready,
-    );
+  /** 未習得時は「🔒 / ???」のロック表示にし、習得済み時のみ属性アイコンとラベルを表示する */
+  private updateSpecialButtonAppearance(
+    action: SpecialButtonType,
+    unlocked: boolean,
+    ready: boolean,
+  ): void {
+    const btn = this.buttons[action];
+    btn.classList.toggle('is-locked', !unlocked);
+    btn.classList.toggle('is-depleted', unlocked && !ready);
 
-    const sp3Unlocked = Boolean(state.special3Unlocked);
-    const sp3Ready = Boolean(state.special3Ready);
-    this.buttons.special3.classList.toggle('is-locked', !sp3Unlocked);
-    this.buttons.special3.classList.toggle('is-depleted', sp3Unlocked && !sp3Ready);
+    const targetLabel = unlocked
+      ? SPECIAL_BUTTON_UNLOCKED_LABELS[action]
+      : LOCKED_BUTTON_LABEL;
+    const keyEl = btn.querySelector('.action-btn__key');
+    const subEl = btn.querySelector('.action-btn__sub');
+    if (keyEl && keyEl.textContent !== targetLabel.key) {
+      keyEl.textContent = targetLabel.key;
+    }
+    if (subEl && subEl.textContent !== targetLabel.sub) {
+      subEl.textContent = targetLabel.sub;
+    }
   }
 
   /** シーンに応じてゲームプレイ用仮想パッド（スティック＆ボタン）の表示可否を切り替える */
@@ -345,8 +381,9 @@ export class TouchControls {
     }
 
     (Object.keys(pressed) as ActionButtonType[]).forEach((action) => {
-      const isPressed = pressed[action];
-      this.buttons[action].classList.toggle('is-pressed', isPressed);
+      const btn = this.buttons[action];
+      const isPressed = pressed[action] && !btn.classList.contains('is-locked');
+      btn.classList.toggle('is-pressed', isPressed);
       this.input.setVirtualAction(action, isPressed);
     });
   }
