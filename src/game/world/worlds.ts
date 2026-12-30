@@ -179,7 +179,7 @@ export const WORLDS: readonly WorldMapData[] = [
         name: 'ふわふわ雪原ゲレンデ',
         x: 255,
         y: 485,
-        stageIndex: 0,
+        stageIndex: 10,
         pathControlPoint: { x: 350, y: 515 },
       },
       {
@@ -188,7 +188,7 @@ export const WORLDS: readonly WorldMapData[] = [
         name: 'つるつる氷の洞窟',
         x: 465,
         y: 455,
-        stageIndex: 1,
+        stageIndex: 11,
         pathControlPoint: { x: 695, y: 478 },
       },
       {
@@ -197,7 +197,7 @@ export const WORLDS: readonly WorldMapData[] = [
         name: 'ひんやり氷山のふもと道',
         x: 825,
         y: 385,
-        stageIndex: 2,
+        stageIndex: 12,
         pathControlPoint: { x: 645, y: 360 },
       },
       {
@@ -206,7 +206,7 @@ export const WORLDS: readonly WorldMapData[] = [
         name: 'ぎりぎり氷山リフト絶壁',
         x: 475,
         y: 290,
-        stageIndex: 3,
+        stageIndex: 13,
         pathControlPoint: { x: 525, y: 205 },
         pathStyle: 'stairs',
       },
@@ -216,7 +216,7 @@ export const WORLDS: readonly WorldMapData[] = [
         name: '山頂のクリスタル氷城',
         x: 640,
         y: 178,
-        stageIndex: 4,
+        stageIndex: 14,
         isFinalStage: true,
       },
     ],
@@ -314,6 +314,38 @@ export function findStageNode(
     node: world.nodes[nodeIndex]!,
     nodeIndex,
   };
+}
+
+/**
+ * クリア済みステージ（clearedStageIds）と現行の WORLDS 定義を突き合わせ、
+ * 新ワールド追加前に X-5 をクリアしていた既存セーブデータでも
+ * 次ワールドおよび対応する永続能力が解放されるよう補完する。
+ */
+export function reconcileUnlockedWorlds(data: SaveData): SaveData {
+  const nextData = cloneSaveData(data);
+
+  for (const world of WORLDS) {
+    if (!world.nextWorldId) continue;
+    if (!isWorldCleared(world, nextData.clearedStageIds)) continue;
+
+    const nextWorld = WORLDS.find((w) => w.id === world.nextWorldId);
+    if (!nextWorld) continue;
+
+    if (!nextData.unlockedWorldIds.includes(nextWorld.id)) {
+      nextData.unlockedWorldIds.push(nextWorld.id);
+    }
+    if (nextWorld.worldNumber >= 2) {
+      nextData.swordEquipped = true;
+    }
+    if (
+      nextWorld.worldNumber >= 3 &&
+      !nextData.unlockedSpecialSlots.includes('special1')
+    ) {
+      nextData.unlockedSpecialSlots.push('special1');
+    }
+  }
+
+  return nextData;
 }
 
 /**

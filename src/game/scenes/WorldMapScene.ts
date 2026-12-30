@@ -18,6 +18,7 @@ import {
   getUnlockedWorlds,
   isStageNodeCleared,
   isStageNodeUnlocked,
+  reconcileUnlockedWorlds,
 } from '../world/worlds';
 import { GameScene } from './GameScene';
 import { TitleScene } from './TitleScene';
@@ -115,7 +116,7 @@ export class WorldMapScene extends Scene {
   constructor(game: Game, options: WorldMapSceneOptions) {
     super();
     this.game = game;
-    this.saveData = cloneSaveData(options.saveData);
+    this.saveData = reconcileUnlockedWorlds(options.saveData);
     this.isNewGameSession = options.isNewGameSession ?? false;
     this.saveMgr = options.saveManager ?? defaultSaveManager;
     this.unlockNotice = options.unlockNotice ?? null;

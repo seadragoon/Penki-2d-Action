@@ -44,6 +44,14 @@ function isSupportCell(cell: TileCellSemantics | undefined): boolean {
   return cell?.type === 'platform';
 }
 
+function isSolidCeilingCell(cell: TileCellSemantics | undefined): boolean {
+  return (
+    cell?.type === 'platform' &&
+    cell.oneWay !== true &&
+    cell.kind !== 'bridge'
+  );
+}
+
 /**
  * ステージJSON（`grid` / `sections` / `tiles` / `tiledLayer`）の品質を自動検証する。
  * - 行数・列数の整合性（セクション間の行数・列数ズレ検知）
@@ -146,6 +154,12 @@ export function validateTilemapStageJson(
         chestContents.push(cell.contents);
         if (requireGroundedChestsAndCheckpoints && !isSupportCell(below)) {
           errors.push(`[${raw.id}] 宝箱の真下に足場がありません (row=${r}, col=${c})`);
+        }
+        const above = r - 1 >= 0 ? matrix[r - 1]![c] : undefined;
+        if (isSolidCeilingCell(above)) {
+          errors.push(
+            `[${raw.id}] 宝箱の真上が塞がっており縦2マス空間がありません (row=${r}, col=${c})`,
+          );
         }
       } else if (cell.type === 'item') {
         itemCounts[cell.kind]++;

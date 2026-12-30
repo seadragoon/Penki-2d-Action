@@ -26,6 +26,10 @@ export interface GameHudState {
   mp?: number;
   /** 最大 MP（既定 10） */
   maxMp?: number;
+  /** MP 自動回復が現在稼働中か（UI の AUTO 表示＆次メモリチャージ描画用） */
+  mpAutoRegenActive?: boolean;
+  /** 次の +1 MP までの自動回復進捗率 (0.0 ~ 1.0) */
+  mpAutoRegenProgress?: number;
   /** みかんパワーアップ（無敵＆空中無限ジャンプ）の残り秒数 */
   mikanPowerRemaining?: number;
   /** F2デバッグON時などに表示するプレイヤー状態タグ */
@@ -111,8 +115,10 @@ export class GameHud {
   private readonly mpContainer = new Container();
   private readonly mpGaugeGraphics = new Graphics();
   private readonly mpValueText: Text;
+  private readonly mpAutoBadgeText: Text;
   private lastMp = -1;
   private mpPopTimer = 0;
+  private mpAutoAnimTime = 0;
 
   /** みかんパワーアップ中の残り時間ゲージバー（右上スコアカード直下） */
   private readonly mikanBuffContainer = new Container();
@@ -248,7 +254,7 @@ export class GameHud {
 
     const mpBg = new Graphics();
     mpBg
-      .roundRect(0, 0, 326, 30, 11)
+      .roundRect(0, 0, 368, 30, 11)
       .fill({ color: 0x0f172a, alpha: 0.82 })
       .stroke({ color: 0x38bdf8, width: 2, alpha: 0.8 });
 
@@ -273,9 +279,27 @@ export class GameHud {
       }),
     });
     this.mpValueText.anchor.set(1, 0);
-    this.mpValueText.position.set(314, 7);
+    this.mpValueText.position.set(310, 7);
 
-    this.mpContainer.addChild(mpBg, mpLabel, this.mpGaugeGraphics, this.mpValueText);
+    this.mpAutoBadgeText = new Text({
+      text: '↻AUTO',
+      style: new TextStyle({
+        fontFamily: 'sans-serif',
+        fontSize: 10.5,
+        fontWeight: 'bold',
+        fill: 0x6ee7b7,
+      }),
+    });
+    this.mpAutoBadgeText.position.set(316, 8);
+    this.mpAutoBadgeText.visible = false;
+
+    this.mpContainer.addChild(
+      mpBg,
+      mpLabel,
+      this.mpGaugeGraphics,
+      this.mpValueText,
+      this.mpAutoBadgeText,
+    );
 
     // ===== 2. 右上スコア・タイム＆ポーズボタン =====
     const rightCard = new Graphics();
@@ -560,6 +584,8 @@ export class GameHud {
       Boolean(state.hasMpGauge),
       state.mp ?? 0,
       state.maxMp ?? 10,
+      Boolean(state.mpAutoRegenActive),
+      state.mpAutoRegenProgress ?? 0,
       dt,
     );
 
@@ -645,6 +671,8 @@ export class GameHud {
     visible: boolean,
     mp: number,
     maxMp: number,
+    autoRegenActive: boolean,
+    autoRegenProgress: number,
     dt: number,
   ): void {
     this.mpContainer.visible = visible;
@@ -655,6 +683,7 @@ export class GameHud {
 
     const safeMax = Math.max(1, maxMp);
     const clampedMp = Math.max(0, Math.min(safeMax, Math.floor(mp)));
+    const clampedProgress = Math.max(0, Math.min(1, autoRegenProgress));
 
     if (this.lastMp !== clampedMp) {
       if (this.lastMp !== -1 && clampedMp > this.lastMp) {
@@ -673,6 +702,13 @@ export class GameHud {
       this.mpValueText.scale.set(1, 1);
     }
 
+    // 自然回復中バッジ（↻AUTO）の脈打ち演出
+    this.mpAutoAnimTime += dt;
+    this.mpAutoBadgeText.visible = autoRegenActive;
+    if (autoRegenActive) {
+      this.mpAutoBadgeText.alpha = 0.65 + 0.35 * Math.sin(this.mpAutoAnimTime * 5.2);
+    }
+
     const barX = 44;
     const barY = 9;
     const barW = 212;
@@ -684,10 +720,24 @@ export class GameHud {
     for (let i = 0; i < safeMax; i++) {
       const sx = barX + i * (segW + gap);
       const filled = i < clampedMp;
+      const isChargingSeg =
+        !filled && autoRegenActive && i === clampedMp && clampedProgress > 0.01;
+
       this.mpGaugeGraphics
         .roundRect(sx, barY, segW, barH, 3)
         .fill(filled ? 0x38bdf8 : 0x1e293b)
-        .stroke({ color: filled ? 0xe0f2fe : 0x475569, width: 1 });
+        .stroke({
+          color: filled ? 0xe0f2fe : isChargingSeg ? 0x6ee7b7 : 0x475569,
+          width: 1,
+        });
+
+      // 次の1メモリが左から右へじわじわ満たされていく自動チャージバー
+      if (isChargingSeg) {
+        const fillW = Math.max(2, (segW - 2) * clampedProgress);
+        this.mpGaugeGraphics
+          .roundRect(sx + 1, barY + 1, fillW, barH - 2, 2)
+          .fill({ color: 0x6ee7b7, alpha: 0.85 });
+      }
     }
   }
 

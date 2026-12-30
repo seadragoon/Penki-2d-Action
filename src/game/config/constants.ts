@@ -151,6 +151,10 @@ export const PLAYER_CONFIG = {
   maxMp: 10,
   /** 通常攻撃（羽スイング・剣スラッシュ・衝撃波）が敵にヒットした際のMP回復量 */
   mpGainOnNormalHit: 1,
+  /** 非戦闘・探索時のMP自動回復間隔 (秒 / +1 MP) */
+  mpAutoRegenInterval: 2.0,
+  /** ボス戦中のMP自動回復上限（火炎攻撃1回分の最低保証） */
+  mpBossAutoRegenCap: 2,
 
   /** 特殊攻撃1：火炎放射（唐辛子で習得）— 近〜中距離・高火力・面制圧 */
   flameBreathMpCost: 2,
@@ -494,9 +498,9 @@ export const GIMMICK_CONFIG = {
     shakeDuration: 0.65,
     /** 落下開始から元の位置へ再出現するまでの待機時間 (秒) */
     respawnDelay: 2.8,
-    /** 落下時の重力加速度・最大落下速度 */
-    fallGravity: 1400,
-    maxFallSpeed: 760,
+    /** 落下時の重力加速度・最大落下速度（プレイヤーの重力より緩やかにして落下中もジャンプしやすく保つ） */
+    fallGravity: 980,
+    maxFallSpeed: 420,
     /** この距離だけ落下したら非表示にして再出現を待つ (px) */
     fallDistanceLimit: 480,
   },

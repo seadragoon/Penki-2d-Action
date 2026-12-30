@@ -48,7 +48,11 @@ export type StageThemeId =
   | 'dream-twilight'
   | 'forest-morning'
   | 'forest-deep'
-  | 'forest-castle';
+  | 'forest-castle'
+  | 'snow-gelande'
+  | 'ice-cave'
+  | 'ice-mountain'
+  | 'ice-castle';
 
 /** ステージ内の足場・地形ブロック定義 */
 export interface PlatformData extends Rect {

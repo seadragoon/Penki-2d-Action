@@ -11,6 +11,7 @@ import {
   getWorldById,
   hasClearedWorld1,
   isStageNodeUnlocked,
+  reconcileUnlockedWorlds,
   WORLDS,
 } from '../worlds';
 
@@ -65,6 +66,21 @@ describe('ワールドマップ構成と進行解放ロジック', () => {
     expect(res.nextData.currentWorldId).toBe('world-3');
     expect(res.nextData.currentStageNodeId).toBe('3-1');
     expect(res.nextData.unlockedSpecialSlots).toContain('special1');
+  });
+
+  it('マップ3追加前に 2-5 をクリアしていた既存セーブデータでも reconcileUnlockedWorlds でマップ3と火炎攻撃が補完解放される', () => {
+    const legacySave = createInitialSaveData();
+    legacySave.clearedStageIds = ['1-1', '1-2', '1-3', '1-4', '1-5', '2-1', '2-2', '2-3', '2-4', '2-5'];
+    legacySave.unlockedWorldIds = ['world-1', 'world-2'];
+    legacySave.currentWorldId = 'world-2';
+    legacySave.currentStageNodeId = '2-5';
+    legacySave.swordEquipped = true;
+    legacySave.unlockedSpecialSlots = [];
+
+    const migrated = reconcileUnlockedWorlds(legacySave);
+    expect(migrated.unlockedWorldIds).toContain('world-3');
+    expect(migrated.unlockedSpecialSlots).toContain('special1');
+    expect(getUnlockedWorlds(migrated.unlockedWorldIds, false).map((w) => w.id)).toContain('world-3');
   });
 
   it('ステージは 1-1 から順番に解放され、1-5 クリアで次のワールドが解放される', () => {

@@ -205,6 +205,9 @@ export class GameScene extends Scene {
   private bossArenas: BossArenaRuntimeState[] = [];
   private activeBossArena: BossArenaRuntimeState | null = null;
   private arenaAnimTime = 0;
+  /** MP 自動回復（探索時は最大MPまで、ボス戦中は最低保証2まで 2.0秒ごとに +1） */
+  private mpRegenTimer = 0;
+  private isMpAutoRegening = false;
 
   /** 現在のミス復帰地点（初期スポーン地点、または通過済みチェックポイント地点） */
   private activeRespawnPos: { x: number; y: number } = { x: 0, y: 0 };
@@ -561,6 +564,9 @@ export class GameScene extends Scene {
 
     // 5. 踏みつけ＆ Hitbox / Hurtbox（攻撃・敵接触・トゲ）の戦闘衝突解決
     this.resolveStageCombat();
+
+    // 5a. MP自動回復（ソフトロック防止：探索時は最大MPまで、ボス戦中は最低保証2まで 2秒ごとに+1）
+    this.updateMpAutoRegen(dt);
 
     // 5b. 被弾によって手から離れた剣のドロップ生成と、フィールド上のドロップ剣の更新・再装備判定
     this.spawnPendingDroppedSword();
@@ -1152,10 +1158,16 @@ export class GameScene extends Scene {
       }
     }
 
-    // 落ちる氷の足場（プレイヤーが乗ったら震え→落下→一定時間後に再出現）
+    // 落ちる氷の足場（プレイヤーが乗ったら震え→落下。落下中も一緒に運んでジャンプ可能にする）
     for (const fi of this.fallingIcePlatforms) {
       fi.triggerIfRiding(this.player.bounds, this.player.grounded);
       fi.fixedUpdate(dt);
+      if (
+        fi.deltaY !== 0 &&
+        fi.isEntityRiding(this.player.bounds, this.player.grounded)
+      ) {
+        this.player.applyPlatformCarry(0, fi.deltaY, this.staticSolidPlatforms);
+      }
     }
 
     // 氷の壁（被弾揺れ・フラッシュ演出）
@@ -2169,6 +2181,8 @@ export class GameScene extends Scene {
 
   private respawnPlayer(resetEquipment = true): void {
     this.hitstopTimer = 0;
+    this.mpRegenTimer = 0;
+    this.isMpAutoRegening = false;
     this.particles.clear();
     this.floatingTexts.clear();
     this.clearDroppedSwords();
@@ -2524,6 +2538,38 @@ export class GameScene extends Scene {
   }
 
   /** HUD へ最新のプレイヤー状態・進行割合・スコア・残機を反映する */
+  /** MP の時間経過自動回復を更新する（探索時は最大MPまで、ボス戦中は最低保証値まで） */
+  private updateMpAutoRegen(dt: number): void {
+    if (!this.player.hasMpGauge || this.player.hp <= 0) {
+      this.mpRegenTimer = 0;
+      this.isMpAutoRegening = false;
+      return;
+    }
+
+    const regenCap =
+      this.activeBossArena !== null
+        ? Math.min(this.player.maxMp, PLAYER_CONFIG.mpBossAutoRegenCap)
+        : this.player.maxMp;
+
+    if (this.player.mp >= regenCap) {
+      this.mpRegenTimer = 0;
+      this.isMpAutoRegening = false;
+      return;
+    }
+
+    this.isMpAutoRegening = true;
+    this.mpRegenTimer += dt;
+    const interval = PLAYER_CONFIG.mpAutoRegenInterval;
+    if (this.mpRegenTimer >= interval) {
+      this.mpRegenTimer -= interval;
+      this.player.restoreMp(1);
+      if (this.player.mp >= regenCap) {
+        this.mpRegenTimer = 0;
+        this.isMpAutoRegening = false;
+      }
+    }
+  }
+
   private refreshHud(dt: number): void {
     const progressRatio = computeStageProgressRatio(
       this.currentStage,
@@ -2592,6 +2638,10 @@ export class GameScene extends Scene {
         hasMpGauge: this.player.hasMpGauge,
         mp: this.player.mp,
         maxMp: this.player.maxMp,
+        mpAutoRegenActive: this.isMpAutoRegening,
+        mpAutoRegenProgress: this.isMpAutoRegening
+          ? Math.min(1, this.mpRegenTimer / PLAYER_CONFIG.mpAutoRegenInterval)
+          : 0,
         mikanPowerRemaining: this.player.mikanPowerRemaining,
         debugStateLabel,
         bossHud,

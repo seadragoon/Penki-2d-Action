@@ -1003,6 +1003,7 @@ export class FallingIcePlatform {
   public x: number;
   public y: number;
   public prevY: number;
+  public deltaY = 0;
 
   private state: FallingIceState = 'idle';
   private stateTimer = 0;
@@ -1038,12 +1039,16 @@ export class FallingIcePlatform {
     return this.state;
   }
 
-  /** 現在プレイヤーが乗れる（衝突判定が有効な）状態か */
+  /** 現在プレイヤーが乗れる（衝突判定が有効な）状態か（落下中も乗ってジャンプ可能） */
   public get isColliderActive(): boolean {
-    return this.state === 'idle' || this.state === 'shaking';
+    return (
+      this.state === 'idle' ||
+      this.state === 'shaking' ||
+      this.state === 'falling'
+    );
   }
 
-  /** 有効時のコライダー矩形（落下・再出現待ち中は null） */
+  /** 有効時のコライダー矩形（再出現待ち中のみ null） */
   public get collider(): OneWayPlatformRect | null {
     if (!this.isColliderActive) return null;
     return {
@@ -1053,6 +1058,18 @@ export class FallingIcePlatform {
       height: this.height,
       prevY: this.prevY,
     };
+  }
+
+  /** 指定エンティティが前フレーム時点でこの足場の上面に乗っていたか判定する */
+  public isEntityRiding(entityBounds: Rect, isGrounded: boolean): boolean {
+    if (!isGrounded || !this.isColliderActive) return false;
+    const overlapsX =
+      entityBounds.x + 2 < this.x + this.width &&
+      entityBounds.x + entityBounds.width - 2 > this.x;
+    if (!overlapsX) return false;
+
+    const entityBottom = entityBounds.y + entityBounds.height;
+    return Math.abs(entityBottom - this.prevY) <= 4;
   }
 
   /** プレイヤーがこの足場の上に乗っているか判定し、idle なら震えカウントを開始する */
@@ -1077,6 +1094,7 @@ export class FallingIcePlatform {
 
   public fixedUpdate(dt: number): void {
     this.prevY = this.y;
+    this.deltaY = 0;
     this.animTime += dt;
 
     if (this.state === 'idle') {
@@ -1089,7 +1107,7 @@ export class FallingIcePlatform {
       if (this.stateTimer <= 0) {
         this.state = 'falling';
         this.stateTimer = this.respawnDelay;
-        this.vy = 40;
+        this.vy = 60;
       }
       this.syncVisual();
       return;
@@ -1102,9 +1120,11 @@ export class FallingIcePlatform {
         this.vy + GIMMICK_CONFIG.fallingIce.fallGravity * dt,
       );
       this.y += this.vy * dt;
+      this.deltaY = this.y - this.prevY;
 
       if (this.y - this.startY >= GIMMICK_CONFIG.fallingIce.fallDistanceLimit) {
         this.state = 'respawning';
+        this.deltaY = 0;
         this.container.visible = false;
       }
       if (this.stateTimer <= 0) {
@@ -1134,6 +1154,7 @@ export class FallingIcePlatform {
     this.x = this.startX;
     this.y = this.startY;
     this.prevY = this.startY;
+    this.deltaY = 0;
     this.crackGraphics.clear();
     this.container.visible = true;
     this.container.alpha = 1;

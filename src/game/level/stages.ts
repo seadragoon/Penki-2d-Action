@@ -11,6 +11,11 @@ import stage2_2Json from './data/world2/stage-2-2.json';
 import stage2_3Json from './data/world2/stage-2-3.json';
 import stage2_4Json from './data/world2/stage-2-4.json';
 import stage2_5Json from './data/world2/stage-2-5.json';
+import stage3_1Json from './data/world3/stage-3-1.json';
+import stage3_2Json from './data/world3/stage-3-2.json';
+import stage3_3Json from './data/world3/stage-3-3.json';
+import stage3_4Json from './data/world3/stage-3-4.json';
+import stage3_5Json from './data/world3/stage-3-5.json';
 import type { StageData } from './StageTypes';
 import { parseTilemapStage, type TilemapStageJson } from './TilemapLoader';
 
@@ -47,9 +52,21 @@ export const WORLD2_STAGE_JSONS: readonly TilemapStageJson[] = [
 ];
 
 /**
- * 本番用ステージリスト（マップ1: 0〜4 / マップ2: 5〜9）。
+ * マップ3（ひんやりスノー山: 3-1 〜 3-5）の生 JSON 配列（StageValidator テスト等でも参照）。
+ */
+export const WORLD3_STAGE_JSONS: readonly TilemapStageJson[] = [
+  stage3_1Json as TilemapStageJson,
+  stage3_2Json as TilemapStageJson,
+  stage3_3Json as TilemapStageJson,
+  stage3_4Json as TilemapStageJson,
+  stage3_5Json as TilemapStageJson,
+];
+
+/**
+ * 本番用ステージリスト（マップ1: 0〜4 / マップ2: 5〜9 / マップ3: 10〜14）。
  */
 export const STAGES: readonly StageData[] = [
   ...WORLD1_STAGE_JSONS,
   ...WORLD2_STAGE_JSONS,
+  ...WORLD3_STAGE_JSONS,
 ].map((raw) => parseTilemapStage(raw));

@@ -80,13 +80,14 @@ describe('マップ3新規ギミック（氷の壁・落ちる氷の足場）', 
     expect(platform.currentState).toBe('shaking');
     expect(platform.isColliderActive).toBe(true);
 
-    // さらに 0.3秒経過で落下開始し、衝突判定がオフになる
+    // さらに 0.3秒経過で落下開始するが、落下中も乗ってジャンプできるようコライダーは有効なまま
     for (let i = 0; i < 18; i++) {
       platform.fixedUpdate(1 / 60);
     }
     expect(platform.currentState).toBe('falling');
-    expect(platform.isColliderActive).toBe(false);
-    expect(platform.collider).toBeNull();
+    expect(platform.isColliderActive).toBe(true);
+    expect(platform.collider).not.toBeNull();
+    expect(platform.deltaY).toBeGreaterThan(0);
     expect(platform.y).toBeGreaterThan(260);
 
     // respawnDelay 経過で元の位置へ再出現する

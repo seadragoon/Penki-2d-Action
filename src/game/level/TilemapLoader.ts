@@ -35,6 +35,10 @@ const THEME_DEFAULT_SKY_COLOR: Record<StageThemeId, number> = {
   'forest-morning': 0x60a5fa,
   'forest-deep': 0x3b82f6,
   'forest-castle': 0x0f1f2e,
+  'snow-gelande': 0x7dd3fc,
+  'ice-cave': 0x0c2d48,
+  'ice-mountain': 0x38bdf8,
+  'ice-castle': 0x0f172a,
 };
 
 /**
