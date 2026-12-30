@@ -3,6 +3,8 @@ import { intersectsAABB, type Rect } from '../../engine/physics/AABB';
 import { createHitbox, type Hitbox } from '../../engine/physics/Combat';
 import { ENEMY_CONFIG } from '../config/constants';
 
+export type EnemyProjectileStyle = 'default' | 'ice';
+
 export interface EnemyProjectileParams {
   id: string;
   /** 弾AABBの初期左上X座標 (px) */
@@ -12,9 +14,14 @@ export interface EnemyProjectileParams {
   /** 進行方向 (1: 右, -1: 左) */
   direction: 1 | -1;
   speed?: number;
+  /** 任意のX速度 (px/s、指定時は direction * speed より優先) */
+  vx?: number;
+  /** 任意のY速度 (px/s、斜め弾・扇状弾用) */
+  vy?: number;
   maxRange?: number;
   damage?: number;
   size?: number;
+  style?: EnemyProjectileStyle;
 }
 
 /**
@@ -31,8 +38,10 @@ export class EnemyProjectile {
   public y: number;
   public readonly width: number;
   public readonly height: number;
+  public readonly style: EnemyProjectileStyle;
 
-  private readonly speed: number;
+  private readonly vx: number;
+  private readonly vy: number;
   private readonly maxRange: number;
   private traveledDistance = 0;
   private animTimer = 0;
@@ -46,11 +55,14 @@ export class EnemyProjectile {
     this.x = params.x;
     this.y = params.y;
     this.direction = params.direction;
-    this.speed = params.speed ?? ENEMY_CONFIG.shooter.projectileSpeed;
+    const speed = params.speed ?? ENEMY_CONFIG.shooter.projectileSpeed;
+    this.vx = params.vx ?? this.direction * speed;
+    this.vy = params.vy ?? 0;
     this.maxRange = params.maxRange ?? ENEMY_CONFIG.shooter.projectileRange;
     const size = params.size ?? ENEMY_CONFIG.shooter.projectileSize;
     this.width = size;
     this.height = size;
+    this.style = params.style ?? 'default';
 
     this.hitbox = createHitbox({
       instanceId: `enemy-projectile-${params.id}`,
@@ -58,12 +70,16 @@ export class EnemyProjectile {
       faction: 'enemy',
       rect: this.bounds,
       damage: params.damage ?? ENEMY_CONFIG.contactDamage,
-      knockbackDirX: this.direction,
+      knockbackDirX: this.vx >= 0 ? 1 : -1,
       oncePerSwing: true,
     });
 
     this.drawOrb();
-    this.orbGraphics.scale.x = this.direction;
+    if (this.vy !== 0) {
+      this.orbGraphics.rotation = Math.atan2(this.vy, this.vx);
+    } else {
+      this.orbGraphics.scale.x = this.direction;
+    }
     this.container.addChild(this.orbGraphics);
     this.syncPosition();
   }
@@ -95,9 +111,11 @@ export class EnemyProjectile {
       return;
     }
 
-    const step = this.speed * dt;
-    this.x += this.direction * step;
-    this.traveledDistance += step;
+    const dx = this.vx * dt;
+    const dy = this.vy * dt;
+    this.x += dx;
+    this.y += dy;
+    this.traveledDistance += Math.hypot(dx, dy);
     this.animTimer += dt;
     this.hitbox.rect = this.bounds;
 
@@ -125,7 +143,12 @@ export class EnemyProjectile {
     const remainRatio = 1 - this.traveledDistance / Math.max(1, this.maxRange);
     const fade = remainRatio < 0.14 ? remainRatio / 0.14 : 1;
     const pulse = 1 + Math.sin(this.animTimer * 24) * 0.1;
-    this.orbGraphics.scale.set(this.direction * pulse, pulse);
+    if (this.vy !== 0) {
+      this.orbGraphics.scale.set(pulse, pulse);
+      this.orbGraphics.rotation = Math.atan2(this.vy, this.vx);
+    } else {
+      this.orbGraphics.scale.set(this.direction * pulse, pulse);
+    }
     this.container.alpha = Math.max(0, fade);
     this.syncPosition();
   }
@@ -137,6 +160,21 @@ export class EnemyProjectile {
 
   private drawOrb(): void {
     const r = this.width * 0.5;
+    if (this.style === 'ice') {
+      // 氷のクリスタル弾（ボス飛び道具用）
+      this.orbGraphics
+        .poly([-r * 1.9, 0, -r * 0.4, -r * 0.65, -r * 0.4, r * 0.65])
+        .fill({ color: 0x7dd3fc, alpha: 0.45 });
+      this.orbGraphics
+        .poly([r * 1.35, 0, 0, -r * 0.95, -r * 1.15, 0, 0, r * 0.95])
+        .fill(0x38bdf8)
+        .stroke({ color: 0xe0f2fe, width: 2 });
+      this.orbGraphics
+        .poly([r * 0.75, 0, 0, -r * 0.45, -r * 0.55, 0, 0, r * 0.45])
+        .fill(0xffffff);
+      return;
+    }
+
     // 後方の小さな光の尾
     this.orbGraphics
       .circle(-r * 1.15, 0, r * 0.55)

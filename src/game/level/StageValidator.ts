@@ -126,7 +126,10 @@ export function validateTilemapStageJson(
           cell.kind === 'jumper' ||
           cell.kind === 'spiky' ||
           cell.kind === 'shooter' ||
-          cell.kind === 'mini')
+          cell.kind === 'mini' ||
+          cell.kind === 'ice-armor' ||
+          cell.kind === 'shield' ||
+          cell.kind === 'heavy')
       ) {
         if (requireGroundedGroundEnemies && !isSupportCell(below)) {
           errors.push(

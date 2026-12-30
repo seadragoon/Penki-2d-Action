@@ -2,6 +2,8 @@ import type { Rect } from '../../engine/physics/AABB';
 import type { EnemySpawnData } from '../entities/EnemyTypes';
 import type {
   CheckpointSpawnData,
+  FallingIcePlatformSpawnData,
+  IceWallSpawnData,
   MovingPlatformSpawnData,
   SpikeSpawnData,
   TreasureChestSpawnData,
@@ -87,6 +89,8 @@ export interface StageData {
   enemies?: EnemySpawnData[];
   spikes?: SpikeSpawnData[];
   movingPlatforms?: MovingPlatformSpawnData[];
+  iceWalls?: IceWallSpawnData[];
+  fallingIcePlatforms?: FallingIcePlatformSpawnData[];
   checkpoints?: CheckpointSpawnData[];
   chests?: TreasureChestSpawnData[];
   items?: StageItemSpawnData[];

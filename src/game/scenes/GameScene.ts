@@ -16,7 +16,7 @@ import { ParticleSystem } from '../../engine/vfx/ParticleSystem';
 import { getBgmIdForTheme } from '../audio/gameSounds';
 import { BUILD_CONFIG } from '../config/buildConfig';
 import { GIMMICK_CONFIG, PLAYER_CONFIG, SCORE_CONFIG } from '../config/constants';
-import { BigBossEnemy } from '../entities/BossEnemy';
+import { BaseBossEnemy, BigBossEnemy } from '../entities/BossEnemy';
 import { Enemy } from '../entities/Enemy';
 import { EnemyProjectile } from '../entities/EnemyProjectile';
 import { createEnemy, ShooterEnemy } from '../entities/EnemyTypes';
@@ -25,6 +25,8 @@ import { IceAttack } from '../entities/IceAttack';
 import { ThunderAttack } from '../entities/ThunderAttack';
 import {
   Checkpoint,
+  FallingIcePlatform,
+  IceWall,
   MovingPlatform,
   SpikeHazard,
   TreasureChest,
@@ -182,6 +184,8 @@ export class GameScene extends Scene {
   private spikes: SpikeHazard[] = [];
   private spikeHazardRects: Rect[] = [];
   private movingPlatforms: MovingPlatform[] = [];
+  private iceWalls: IceWall[] = [];
+  private fallingIcePlatforms: FallingIcePlatform[] = [];
   private checkpoints: Checkpoint[] = [];
   private chests: TreasureChest[] = [];
   private items: BaseStageItem[] = [];
@@ -899,6 +903,28 @@ export class GameScene extends Scene {
         this.itemLayer.removeChild(flame.container);
         flame.container.destroy({ children: true });
       } else {
+        // 火炎放射による氷の壁（IceWall）融解チェック
+        let anyWallMelted = false;
+        for (const wall of this.iceWalls) {
+          if (!wall.isAlive) continue;
+          if (intersectsAABB(flame.bounds, wall.bounds)) {
+            const hit = wall.applyFlameHit(flame.id);
+            if (hit) {
+              const cx = wall.bounds.x + wall.bounds.width * 0.5;
+              const cy = wall.bounds.y + wall.bounds.height * 0.5;
+              emitIceBurstEffect(this.particles, cx, cy, hit.melted);
+              this.game.sound?.playSe(hit.melted ? 'ice-shatter' : 'ice-freeze');
+              this.camera.shake(hit.melted ? 4.8 : 2.6, hit.melted ? 0.16 : 0.1);
+              if (hit.melted) {
+                anyWallMelted = true;
+              }
+            }
+          }
+        }
+        if (anyWallMelted) {
+          this.rebuildActivePlatformLists();
+        }
+
         emitFlameBreathParticles(
           this.particles,
           mouthX,
@@ -1004,6 +1030,11 @@ export class GameScene extends Scene {
     let anyDamaged = false;
     let anyDefeated = false;
     for (const enemy of chainedEnemies) {
+      const defense = enemy.checkAttackDefense('thunder-attack', ev.originX);
+      if (defense.blocked) {
+        emitIceBurstEffect(this.particles, enemy.centerX, enemy.centerY, false);
+        continue;
+      }
       const wasAlive = enemy.isAlive;
       const wasFrozen = enemy.isFrozen;
       const knockDir: -1 | 1 = enemy.centerX >= ev.originX ? 1 : -1;
@@ -1121,11 +1152,26 @@ export class GameScene extends Scene {
       }
     }
 
+    // 落ちる氷の足場（プレイヤーが乗ったら震え→落下→一定時間後に再出現）
+    for (const fi of this.fallingIcePlatforms) {
+      fi.triggerIfRiding(this.player.bounds, this.player.grounded);
+      fi.fixedUpdate(dt);
+    }
+
+    // 氷の壁（被弾揺れ・フラッシュ演出）
+    for (const wall of this.iceWalls) {
+      wall.fixedUpdate(dt);
+    }
+
     this.rebuildActivePlatformLists();
   }
 
   private rebuildActivePlatformLists(): void {
-    if (this.movingPlatforms.length === 0) {
+    const hasDynamic =
+      this.movingPlatforms.length > 0 ||
+      this.iceWalls.length > 0 ||
+      this.fallingIcePlatforms.length > 0;
+    if (!hasDynamic) {
       this.activeSolidPlatforms = this.staticSolidPlatforms;
       this.activeOneWayPlatforms = this.staticOneWayPlatforms;
       return;
@@ -1139,6 +1185,24 @@ export class GameScene extends Scene {
         this.activeOneWayPlatforms.push(mp.collider);
       } else {
         this.activeSolidPlatforms.push(mp.collider);
+      }
+    }
+
+    for (const wall of this.iceWalls) {
+      const col = wall.collider;
+      if (col) {
+        this.activeSolidPlatforms.push(col);
+      }
+    }
+
+    for (const fi of this.fallingIcePlatforms) {
+      const col = fi.collider;
+      if (col) {
+        if (fi.oneWay) {
+          this.activeOneWayPlatforms.push(col);
+        } else {
+          this.activeSolidPlatforms.push(col);
+        }
       }
     }
   }
@@ -1291,6 +1355,32 @@ export class GameScene extends Scene {
         }
       }
 
+      // ボス（中ボス・大ボス）の飛び道具発射リクエストを回収して氷弾を生成する
+      if (enemy.isAlive && enemy instanceof BaseBossEnemy) {
+        const bossReqs = enemy.consumePendingProjectiles();
+        if (bossReqs.length > 0) {
+          for (const req of bossReqs) {
+            this.enemyProjectileCounter++;
+            const projectile = new EnemyProjectile({
+              id: `${this.currentStage.id}-bproj-${this.enemyProjectileCounter}`,
+              x: req.x,
+              y: req.y,
+              direction: req.direction,
+              speed: req.speed,
+              vx: req.vx,
+              vy: req.vy,
+              maxRange: req.maxRange,
+              damage: req.damage,
+              size: req.size,
+              style: req.style,
+            });
+            this.enemyProjectiles.push(projectile);
+            this.itemLayer.addChild(projectile.container);
+          }
+          this.game.sound?.playSe('enemy-shoot');
+        }
+      }
+
       // 穴へ落下した敵は撃破扱いにする
       if (enemy.isAlive && enemy.y > this.currentStage.height + 120) {
         enemy.takeDamage(enemy.hp, 1);
@@ -1399,6 +1489,24 @@ export class GameScene extends Scene {
       } else {
         const targetEnemy = this.enemyById.get(ev.hurtbox.entityId);
         if (targetEnemy) {
+          const skillId = ev.hitbox.skillId;
+          const attackerCenterX =
+            skillId === 'sword-shockwave' || skillId === 'ice-attack'
+              ? ev.hitbox.rect.x + ev.hitbox.rect.width * 0.5
+              : this.player.centerX;
+          const defense = targetEnemy.checkAttackDefense(skillId, attackerCenterX);
+          if (defense.blocked) {
+            // 氷結アーマー（火炎専用）や正面盾ガードによる弾きフィードバック
+            emitIceBurstEffect(
+              this.particles,
+              targetEnemy.centerX,
+              targetEnemy.centerY,
+              false,
+            );
+            this.game.sound?.playSe('ice-freeze');
+            continue;
+          }
+
           const wasAlive = targetEnemy.isAlive;
           const wasFrozen = targetEnemy.isFrozen;
           if (
@@ -1411,7 +1519,6 @@ export class GameScene extends Scene {
             )
           ) {
             enemyDamaged = true;
-            const skillId = ev.hitbox.skillId;
             const isSpecialMagic =
               skillId === 'flame-breath' ||
               skillId === 'ice-attack' ||
@@ -1647,6 +1754,14 @@ export class GameScene extends Scene {
       this.gimmickLayer.removeChild(mp.container);
       mp.container.destroy({ children: true });
     }
+    for (const wall of this.iceWalls) {
+      this.gimmickLayer.removeChild(wall.container);
+      wall.container.destroy({ children: true });
+    }
+    for (const fi of this.fallingIcePlatforms) {
+      this.gimmickLayer.removeChild(fi.container);
+      fi.container.destroy({ children: true });
+    }
     for (const cp of this.checkpoints) {
       this.gimmickLayer.removeChild(cp.container);
       cp.container.destroy({ children: true });
@@ -1673,6 +1788,8 @@ export class GameScene extends Scene {
     this.spikes = [];
     this.spikeHazardRects = [];
     this.movingPlatforms = [];
+    this.iceWalls = [];
+    this.fallingIcePlatforms = [];
     this.checkpoints = [];
     this.chests = [];
     this.items = [];
@@ -1699,6 +1816,26 @@ export class GameScene extends Scene {
       const mp = new MovingPlatform(mpSpawns[i]!);
       this.movingPlatforms.push(mp);
       this.gimmickLayer.addChild(mp.container);
+    }
+
+    const iceWallSpawns = this.currentStage.iceWalls ?? [];
+    for (let i = 0; i < iceWallSpawns.length; i++) {
+      const wall = new IceWall(
+        `${this.currentStage.id}-icewall-${i + 1}`,
+        iceWallSpawns[i]!,
+      );
+      this.iceWalls.push(wall);
+      this.gimmickLayer.addChild(wall.container);
+    }
+
+    const fallingIceSpawns = this.currentStage.fallingIcePlatforms ?? [];
+    for (let i = 0; i < fallingIceSpawns.length; i++) {
+      const fi = new FallingIcePlatform(
+        `${this.currentStage.id}-fice-${i + 1}`,
+        fallingIceSpawns[i]!,
+      );
+      this.fallingIcePlatforms.push(fi);
+      this.gimmickLayer.addChild(fi.container);
     }
 
     const cpSpawns = this.currentStage.checkpoints ?? [];
@@ -2052,6 +2189,12 @@ export class GameScene extends Scene {
     }
     for (const mp of this.movingPlatforms) {
       mp.reset();
+    }
+    for (const wall of this.iceWalls) {
+      wall.reset();
+    }
+    for (const fi of this.fallingIcePlatforms) {
+      fi.reset();
     }
     for (const chest of this.chests) {
       chest.reset();

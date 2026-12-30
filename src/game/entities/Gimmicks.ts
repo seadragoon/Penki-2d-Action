@@ -765,3 +765,433 @@ export class TreasureChest {
     this.revealItemVisual.update(0, null, dt);
   }
 }
+
+/** 氷の壁（火炎融解ギミック）の配置データ */
+export interface IceWallSpawnData {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** 溶かし切るまでに必要な火炎攻撃のヒット回数（省略時 1、分厚い氷壁は 4 等） */
+  maxHits?: number;
+}
+
+/**
+ * 5. 氷の壁（IceWall）— マップ3〜
+ * - 通常はソリッド壁として進路を塞ぎ、火炎放射（FlameBreath）を規定回数当てると溶けて消滅する
+ * - 同一の火炎放射インスタンスで多段ヒットしないよう hitFlameIds で管理する
+ */
+export class IceWall {
+  public readonly id: string;
+  public readonly container = new Container();
+  public readonly bounds: Rect;
+  public readonly maxHits: number;
+
+  private remainingHits: number;
+  private hitFlashTimer = 0;
+  private shakeTimer = 0;
+  private readonly hitFlameIds = new Set<string>();
+
+  private readonly wallGraphics = new Graphics();
+  private readonly crackGraphics = new Graphics();
+  private readonly badgeGraphics = new Graphics();
+
+  constructor(id: string, data: IceWallSpawnData) {
+    this.id = id;
+    this.bounds = {
+      x: data.x,
+      y: data.y,
+      width: data.width,
+      height: data.height,
+    };
+    this.maxHits = Math.max(1, data.maxHits ?? GIMMICK_CONFIG.iceWall.defaultMaxHits);
+    this.remainingHits = this.maxHits;
+
+    this.container.position.set(this.bounds.x, this.bounds.y);
+    this.container.addChild(this.wallGraphics, this.crackGraphics, this.badgeGraphics);
+    this.redraw();
+  }
+
+  /** まだ溶け切っておらず壁として有効か */
+  public get isAlive(): boolean {
+    return this.remainingHits > 0;
+  }
+
+  /** 溶かし切るまでの残り火炎ヒット回数 */
+  public get hitsRemaining(): number {
+    return this.remainingHits;
+  }
+
+  /** ソリッド衝突用コライダー（溶け切ったら null） */
+  public get collider(): Rect | null {
+    return this.isAlive ? this.bounds : null;
+  }
+
+  /**
+   * 火炎放射ヒットを適用する。
+   * 同一の flameInstanceId による重複ヒットや既に融解済みの場合は null を返す。
+   */
+  public applyFlameHit(
+    flameInstanceId: string,
+  ): { melted: boolean; remainingHits: number } | null {
+    if (!this.isAlive || this.hitFlameIds.has(flameInstanceId)) {
+      return null;
+    }
+
+    this.hitFlameIds.add(flameInstanceId);
+    this.remainingHits = Math.max(0, this.remainingHits - 1);
+    this.hitFlashTimer = GIMMICK_CONFIG.iceWall.hitFlashDuration;
+    this.shakeTimer = 0.22;
+
+    if (this.remainingHits <= 0) {
+      this.container.visible = false;
+      return { melted: true, remainingHits: 0 };
+    }
+
+    this.redraw();
+    return { melted: false, remainingHits: this.remainingHits };
+  }
+
+  public fixedUpdate(dt: number): void {
+    if (!this.isAlive) {
+      this.container.visible = false;
+      return;
+    }
+
+    let needRedraw = false;
+    if (this.hitFlashTimer > 0) {
+      this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
+      needRedraw = true;
+    }
+    if (this.shakeTimer > 0) {
+      this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+      const offsetX = this.shakeTimer > 0 ? Math.sin(this.shakeTimer * 85) * 3.5 : 0;
+      this.container.position.set(this.bounds.x + offsetX, this.bounds.y);
+    } else {
+      this.container.position.set(this.bounds.x, this.bounds.y);
+    }
+
+    if (needRedraw) {
+      this.redraw();
+    }
+  }
+
+  public reset(): void {
+    this.remainingHits = this.maxHits;
+    this.hitFlashTimer = 0;
+    this.shakeTimer = 0;
+    this.hitFlameIds.clear();
+    this.container.visible = true;
+    this.container.position.set(this.bounds.x, this.bounds.y);
+    this.redraw();
+  }
+
+  private redraw(): void {
+    const { width, height } = this.bounds;
+    const g = this.wallGraphics;
+    const cracks = this.crackGraphics;
+    const badge = this.badgeGraphics;
+    g.clear();
+    cracks.clear();
+    badge.clear();
+
+    const isThick = this.maxHits >= 3;
+    const damageRatio = 1 - this.remainingHits / this.maxHits;
+    const baseFill = this.hitFlashTimer > 0
+      ? 0xfef08a
+      : isThick
+        ? 0x38bdf8
+        : 0x7dd3fc;
+    const innerFill = this.hitFlashTimer > 0
+      ? 0xffffff
+      : isThick
+        ? 0x7dd3fc
+        : 0xbae6fd;
+    const borderCol = isThick ? 0x0c4a6e : 0x0284c7;
+
+    // 氷ブロック本体
+    g.roundRect(1, 1, Math.max(2, width - 2), Math.max(2, height - 2), 6)
+      .fill({ color: baseFill, alpha: 0.92 })
+      .stroke({ color: borderCol, width: isThick ? 3 : 2.2 });
+
+    // 内側の透き通る氷層＋斜めハイライト
+    g.roundRect(5, 5, Math.max(2, width - 10), Math.max(2, height - 10), 4).fill({
+      color: innerFill,
+      alpha: 0.72,
+    });
+    g.poly([
+      6,
+      8,
+      Math.min(width - 6, 18),
+      8,
+      6,
+      Math.min(height - 6, 26),
+    ]).fill({ color: 0xffffff, alpha: 0.78 });
+
+    // 炎マーク風ヒント（火炎で溶かせることを視覚的に伝える小さなオレンジ点）
+    const cx = width * 0.5;
+    const cy = height * 0.5;
+
+    // ヒット数に応じたヒビ割れ表現
+    if (damageRatio > 0) {
+      const crackCount = Math.max(1, Math.ceil(damageRatio * 4));
+      for (let i = 0; i < crackCount; i++) {
+        const py = (height / (crackCount + 1)) * (i + 1);
+        cracks
+          .moveTo(4, py - 4)
+          .lineTo(width * 0.38, py + 3)
+          .lineTo(width * 0.68, py - 5)
+          .lineTo(width - 4, py + 2)
+          .stroke({ color: 0xe0f2fe, width: 2.2, alpha: 0.95 });
+      }
+    }
+
+    // 複数回ヒットが必要な氷壁は、残りの炎ヒット数をドットインジケータで表示
+    if (this.maxHits > 1) {
+      const dotR = 4;
+      const gap = 11;
+      const totalW = (this.maxHits - 1) * gap;
+      const startX = cx - totalW * 0.5;
+      const dotY = Math.min(height - 12, cy);
+      badge
+        .roundRect(startX - 8, dotY - 8, totalW + 16, 16, 8)
+        .fill({ color: 0x0f172a, alpha: 0.72 });
+      for (let i = 0; i < this.maxHits; i++) {
+        const active = i < this.remainingHits;
+        badge
+          .circle(startX + i * gap, dotY, dotR)
+          .fill(active ? 0xf97316 : 0x475569)
+          .stroke({ color: active ? 0xfef08a : 0x334155, width: 1.2 });
+      }
+    }
+  }
+}
+
+/** 落ちる氷の足場の配置データ */
+export interface FallingIcePlatformSpawnData {
+  x: number;
+  y: number;
+  width?: number;
+  height?: number;
+  /** 乗ってから落下開始までの猶予時間 (秒) */
+  shakeDuration?: number;
+  /** 落下開始から元位置へ再出現するまでの時間 (秒) */
+  respawnDelay?: number;
+  /** すり抜け床として扱うか（省略時 true） */
+  oneWay?: boolean;
+}
+
+export type FallingIceState = 'idle' | 'shaking' | 'falling' | 'respawning';
+
+/**
+ * 6. 落ちる氷の足場（FallingIcePlatform）— マップ3〜
+ * - プレイヤーが上に乗るとヒビが入って震え（shaking）、一定時間後に下へ落下（falling）する
+ * - 落下後、一定時間（respawnDelay）で元の位置へ再出現し、再挑戦時のソフトロックを防ぐ
+ */
+export class FallingIcePlatform {
+  public readonly id: string;
+  public readonly container = new Container();
+
+  public readonly startX: number;
+  public readonly startY: number;
+  public readonly width: number;
+  public readonly height: number;
+  public readonly shakeDuration: number;
+  public readonly respawnDelay: number;
+  public readonly oneWay: boolean;
+
+  public x: number;
+  public y: number;
+  public prevY: number;
+
+  private state: FallingIceState = 'idle';
+  private stateTimer = 0;
+  private vy = 0;
+  private animTime = 0;
+
+  private readonly deckGraphics = new Graphics();
+  private readonly crackGraphics = new Graphics();
+
+  constructor(id: string, data: FallingIcePlatformSpawnData) {
+    this.id = id;
+    this.startX = data.x;
+    this.startY = data.y;
+    this.width = data.width ?? GIMMICK_CONFIG.fallingIce.defaultWidth;
+    this.height = data.height ?? GIMMICK_CONFIG.fallingIce.defaultHeight;
+    this.shakeDuration =
+      data.shakeDuration ?? GIMMICK_CONFIG.fallingIce.shakeDuration;
+    this.respawnDelay =
+      data.respawnDelay ?? GIMMICK_CONFIG.fallingIce.respawnDelay;
+    this.oneWay = data.oneWay ?? true;
+
+    this.x = this.startX;
+    this.y = this.startY;
+    this.prevY = this.startY;
+
+    this.buildVisual();
+    this.container.addChild(this.deckGraphics, this.crackGraphics);
+    this.syncVisual();
+  }
+
+  /** 現在の状態（テスト・演出参照用） */
+  public get currentState(): FallingIceState {
+    return this.state;
+  }
+
+  /** 現在プレイヤーが乗れる（衝突判定が有効な）状態か */
+  public get isColliderActive(): boolean {
+    return this.state === 'idle' || this.state === 'shaking';
+  }
+
+  /** 有効時のコライダー矩形（落下・再出現待ち中は null） */
+  public get collider(): OneWayPlatformRect | null {
+    if (!this.isColliderActive) return null;
+    return {
+      x: this.x,
+      y: this.y,
+      width: this.width,
+      height: this.height,
+      prevY: this.prevY,
+    };
+  }
+
+  /** プレイヤーがこの足場の上に乗っているか判定し、idle なら震えカウントを開始する */
+  public triggerIfRiding(entityBounds: Rect, isGrounded: boolean): boolean {
+    if (!isGrounded || !this.isColliderActive) return false;
+    const overlapsX =
+      entityBounds.x + 2 < this.x + this.width &&
+      entityBounds.x + entityBounds.width - 2 > this.x;
+    if (!overlapsX) return false;
+
+    const entityBottom = entityBounds.y + entityBounds.height;
+    if (Math.abs(entityBottom - this.y) <= 3.5) {
+      if (this.state === 'idle') {
+        this.state = 'shaking';
+        this.stateTimer = this.shakeDuration;
+        this.drawCracks();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public fixedUpdate(dt: number): void {
+    this.prevY = this.y;
+    this.animTime += dt;
+
+    if (this.state === 'idle') {
+      this.syncVisual();
+      return;
+    }
+
+    if (this.state === 'shaking') {
+      this.stateTimer -= dt;
+      if (this.stateTimer <= 0) {
+        this.state = 'falling';
+        this.stateTimer = this.respawnDelay;
+        this.vy = 40;
+      }
+      this.syncVisual();
+      return;
+    }
+
+    if (this.state === 'falling') {
+      this.stateTimer -= dt;
+      this.vy = Math.min(
+        GIMMICK_CONFIG.fallingIce.maxFallSpeed,
+        this.vy + GIMMICK_CONFIG.fallingIce.fallGravity * dt,
+      );
+      this.y += this.vy * dt;
+
+      if (this.y - this.startY >= GIMMICK_CONFIG.fallingIce.fallDistanceLimit) {
+        this.state = 'respawning';
+        this.container.visible = false;
+      }
+      if (this.stateTimer <= 0) {
+        this.respawn();
+      } else {
+        this.syncVisual();
+      }
+      return;
+    }
+
+    if (this.state === 'respawning') {
+      this.stateTimer -= dt;
+      if (this.stateTimer <= 0) {
+        this.respawn();
+      }
+    }
+  }
+
+  public reset(): void {
+    this.respawn();
+  }
+
+  private respawn(): void {
+    this.state = 'idle';
+    this.stateTimer = 0;
+    this.vy = 0;
+    this.x = this.startX;
+    this.y = this.startY;
+    this.prevY = this.startY;
+    this.crackGraphics.clear();
+    this.container.visible = true;
+    this.container.alpha = 1;
+    this.syncVisual();
+  }
+
+  private buildVisual(): void {
+    const w = this.width;
+    const h = this.height;
+
+    // 氷の足場本体（透き通るシアン＆真っ白な積雪トップ＋下につらら）
+    this.deckGraphics
+      .roundRect(0, 0, w, h, 6)
+      .fill(0x7dd3fc)
+      .stroke({ color: 0x0284c7, width: 2 })
+      .roundRect(3, 2, Math.max(2, w - 6), 5, 2.5)
+      .fill(0xffffff);
+
+    // 下縁の小さないくつかのつらら
+    const icicleCount = Math.max(2, Math.floor(w / 24));
+    for (let i = 0; i < icicleCount; i++) {
+      const ix = (w / (icicleCount + 1)) * (i + 1);
+      this.deckGraphics
+        .poly([ix - 4, h - 1, ix + 4, h - 1, ix, h + 9])
+        .fill(0xbae6fd)
+        .stroke({ color: 0x0284c7, width: 1.3 });
+    }
+  }
+
+  private drawCracks(): void {
+    const w = this.width;
+    const h = this.height;
+    this.crackGraphics.clear();
+    this.crackGraphics
+      .moveTo(w * 0.25, 2)
+      .lineTo(w * 0.34, h * 0.55)
+      .lineTo(w * 0.28, h - 2)
+      .moveTo(w * 0.68, 2)
+      .lineTo(w * 0.6, h * 0.6)
+      .lineTo(w * 0.72, h - 2)
+      .stroke({ color: 0x0c4a6e, width: 2, alpha: 0.9 });
+  }
+
+  private syncVisual(): void {
+    if (this.state === 'shaking') {
+      const jitterX = Math.sin(this.animTime * 75) * 3;
+      this.container.position.set(this.x + jitterX, this.y);
+      this.container.alpha = 1;
+    } else if (this.state === 'falling') {
+      const distRatio = Math.min(
+        1,
+        (this.y - this.startY) / GIMMICK_CONFIG.fallingIce.fallDistanceLimit,
+      );
+      this.container.position.set(this.x, this.y);
+      this.container.alpha = Math.max(0, 1 - distRatio * 0.85);
+    } else {
+      this.container.position.set(this.x, this.y);
+      this.container.alpha = 1;
+    }
+  }
+}

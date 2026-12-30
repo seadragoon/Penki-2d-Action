@@ -301,7 +301,32 @@ export const ENEMY_CONFIG = {
     moveSpeed: 125,
   },
 
-  /** 7. 中ボス (MidBossEnemy): 突進＆大ジャンプの分かりやすい攻撃サイクル */
+  /** 7. 氷結アーマー型（マップ3〜：火炎攻撃・みかん無敵のみ有効、踏みつけ無効） */
+  iceArmor: {
+    width: 40,
+    height: 38,
+    hp: 2,
+    moveSpeed: 65,
+  },
+
+  /** 8. 盾持ち・ガード型（マップ3〜：正面通常攻撃ガード、背後・踏みつけ・火炎貫通有効） */
+  shield: {
+    width: 40,
+    height: 38,
+    hp: 3,
+    moveSpeed: 65,
+  },
+
+  /** 9. 重装甲・タンク型（マップ3〜：高HP・強ノックバック耐性） */
+  heavy: {
+    width: 52,
+    height: 50,
+    hp: 6,
+    moveSpeed: 55,
+    knockbackResist: 0.3,
+  },
+
+  /** 10. 中ボス (MidBossEnemy): 突進＆大ジャンプ＋マップ3以降は氷弾飛び道具 */
   midBoss: {
     width: 68,
     height: 66,
@@ -313,9 +338,12 @@ export const ENEMY_CONFIG = {
     idleDuration: 0.75,
     hurtInvincibleDuration: 0.35,
     knockbackResist: 0.35,
+    projectileSpeed: 270,
+    projectileRange: 720,
+    projectileSize: 18,
   },
 
-  /** 5. 大ボス (BigBossEnemy): HP50%以下で怒り第2形態へ移行 */
+  /** 11. 大ボス (BigBossEnemy): HP50%以下で怒り第2形態へ移行＋マップ3以降は3方向氷弾 */
   boss: {
     width: 84,
     height: 82,
@@ -330,6 +358,10 @@ export const ENEMY_CONFIG = {
     enragedIdleDuration: 0.42,
     hurtInvincibleDuration: 0.38,
     knockbackResist: 0.25,
+    projectileSpeed: 290,
+    enragedProjectileSpeed: 340,
+    projectileRange: 820,
+    projectileSize: 20,
   },
 } as const;
 
@@ -443,6 +475,31 @@ export const GIMMICK_CONFIG = {
     /** 開封時に飛び出す獲得アイテム演出の表示時間 (秒) */
     revealDuration: 1.35,
   },
+
+  /** 氷の壁ギミック（火炎攻撃を規定回数当てると溶けて通れるようになる） */
+  iceWall: {
+    /** 標準の氷壁の耐久回数（火炎攻撃ヒット数） */
+    defaultMaxHits: 1,
+    /** 分厚い氷壁の耐久回数（火炎攻撃4回で融解） */
+    thickMaxHits: 4,
+    /** 被弾フラッシュ時間 (秒) */
+    hitFlashDuration: 0.18,
+  },
+
+  /** 落ちる氷の足場（一定時間乗っているとヒビ＆震えのあとに落下し、数秒後に再出現） */
+  fallingIce: {
+    defaultWidth: 80,
+    defaultHeight: 20,
+    /** 乗ってから落下開始までの猶予（震え予告）時間 (秒) */
+    shakeDuration: 0.65,
+    /** 落下開始から元の位置へ再出現するまでの待機時間 (秒) */
+    respawnDelay: 2.8,
+    /** 落下時の重力加速度・最大落下速度 */
+    fallGravity: 1400,
+    maxFallSpeed: 760,
+    /** この距離だけ落下したら非表示にして再出現を待つ (px) */
+    fallDistanceLimit: 480,
+  },
 } as const;
 
 /** スコア加算テーブル */
@@ -454,6 +511,9 @@ export const SCORE_CONFIG = {
     spiky: 150,
     shooter: 200,
     mini: 50,
+    'ice-armor': 250,
+    shield: 250,
+    heavy: 350,
     'mid-boss': 800,
     boss: 2000,
   },

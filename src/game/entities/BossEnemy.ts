@@ -6,9 +6,27 @@ import {
 } from '../../engine/physics/AABB';
 import { ENEMY_CONFIG } from '../config/constants';
 import { approachValue, Enemy, type EnemyUpdateContext } from './Enemy';
+import type { EnemyProjectileStyle } from './EnemyProjectile';
 import type { EnemyVisualState, IEnemyVisual } from './EnemyVisual';
 
-export type BossAiState = 'idle' | 'telegraph' | 'charge' | 'leap';
+export type BossAiState = 'idle' | 'telegraph' | 'charge' | 'leap' | 'shoot';
+
+/** ボスが使用する飛び道具攻撃パターン（マップ3以降の中ボス・大ボスで有効化） */
+export type BossProjectilePattern = 'none' | 'ice-line' | 'ice-spread';
+
+/** ボスから GameScene へ渡す飛び道具発射リクエスト */
+export interface BossPendingProjectile {
+  readonly x: number;
+  readonly y: number;
+  readonly direction: 1 | -1;
+  readonly speed: number;
+  readonly vx?: number;
+  readonly vy?: number;
+  readonly maxRange: number;
+  readonly damage: number;
+  readonly size?: number;
+  readonly style?: EnemyProjectileStyle;
+}
 
 /**
  * 中ボス・大ボス共通のポップ＆ファンタジックな仮グラフィック。
@@ -162,18 +180,39 @@ export class BossEnemyVisual implements IEnemyVisual {
 
 /**
  * ボス戦（中ボス／大ボス）共通のステート駆動エネミー基底クラス。
- * - idle → telegraph（ため予備動作）→ charge（突進） / leap（大ジャンプ）を交互に実行
+ * - idle → telegraph（ため予備動作）→ charge（突進） / leap（大ジャンプ） / shoot（飛び道具）を実行
  * - アリーナ左右端（context.arenaBounds）または壁で綺麗に折り返す
  */
-abstract class BaseBossEnemy extends Enemy {
+export abstract class BaseBossEnemy extends Enemy {
   protected aiState: BossAiState = 'idle';
   protected aiTimer = 0.7;
-  protected nextAttack: 'charge' | 'leap' = 'charge';
+  protected nextAttack: 'charge' | 'leap' | 'shoot' = 'charge';
+  protected lastMeleeAttack: 'charge' | 'leap' = 'leap';
   protected remainingHops = 0;
+  protected readonly projectilePattern: BossProjectilePattern;
+  private shootSecondShotPending = false;
+  private pendingProjectiles: BossPendingProjectile[] = [];
+
+  constructor(
+    params: ConstructorParameters<typeof Enemy>[0] & {
+      projectilePattern?: BossProjectilePattern;
+    },
+  ) {
+    super(params);
+    this.projectilePattern = params.projectilePattern ?? 'none';
+  }
 
   /** 現在のAI状態（テスト確認用） */
   public get currentAiState(): BossAiState {
     return this.aiState;
+  }
+
+  /** 発射待ちのボス飛び道具リクエストを取り出す */
+  public consumePendingProjectiles(): BossPendingProjectile[] {
+    if (this.pendingProjectiles.length === 0) return [];
+    const list = this.pendingProjectiles;
+    this.pendingProjectiles = [];
+    return list;
   }
 
   /** 怒りフェーズ（HP 50%以下）に入っているか */
@@ -185,12 +224,18 @@ abstract class BaseBossEnemy extends Enemy {
   protected abstract getJumpSpeedX(): number;
   protected abstract getJumpVelocity(): number;
   protected abstract getLeapHopCount(): number;
+  protected abstract getProjectileSpeed(): number;
+  protected abstract getProjectileRange(): number;
+  protected abstract getProjectileSize(): number;
 
   protected override onReset(): void {
     this.aiState = 'idle';
     this.aiTimer = this.getIdleDuration();
     this.nextAttack = 'charge';
+    this.lastMeleeAttack = 'leap';
     this.remainingHops = 0;
+    this.shootSecondShotPending = false;
+    this.pendingProjectiles = [];
   }
 
   protected override getVisualActionParam(): number {
@@ -286,13 +331,38 @@ abstract class BaseBossEnemy extends Enemy {
           this.aiState = 'charge';
           this.aiTimer = 1.25;
           this.vx = this.facing * this.getChargeSpeed();
-          this.nextAttack = 'leap';
+          this.lastMeleeAttack = 'charge';
+          this.nextAttack =
+            this.projectilePattern !== 'none' ? 'shoot' : 'leap';
+        } else if (this.nextAttack === 'shoot') {
+          this.aiState = 'shoot';
+          this.vx = 0;
+          this.fireBossProjectiles();
+          this.shootSecondShotPending = this.projectilePattern === 'ice-line';
+          this.aiTimer = this.projectilePattern === 'ice-line' ? 0.45 : 0.36;
+          this.nextAttack =
+            this.lastMeleeAttack === 'charge' ? 'leap' : 'charge';
         } else {
           this.aiState = 'leap';
           this.remainingHops = this.getLeapHopCount();
           this.launchLeapHop(context);
-          this.nextAttack = 'charge';
+          this.lastMeleeAttack = 'leap';
+          this.nextAttack =
+            this.projectilePattern !== 'none' ? 'shoot' : 'charge';
         }
+      }
+      return;
+    }
+
+    if (this.aiState === 'shoot') {
+      this.vx = approachValue(this.vx, 0, 1500 * dt);
+      this.aiTimer -= dt;
+      if (this.shootSecondShotPending && this.aiTimer <= 0.22) {
+        this.shootSecondShotPending = false;
+        this.fireBossProjectiles();
+      }
+      if (this.aiTimer <= 0) {
+        this.enterIdle();
       }
       return;
     }
@@ -327,6 +397,49 @@ abstract class BaseBossEnemy extends Enemy {
     this.grounded = false;
   }
 
+  private fireBossProjectiles(): void {
+    const size = this.getProjectileSize();
+    const speed = this.getProjectileSpeed();
+    const maxRange = this.getProjectileRange();
+    const spawnX = this.facing === 1 ? this.x + this.width - 4 : this.x - size + 4;
+    const spawnY = this.y + Math.round(this.height * 0.44 - size * 0.5);
+
+    if (this.projectilePattern === 'ice-line') {
+      this.pendingProjectiles.push({
+        x: spawnX,
+        y: spawnY,
+        direction: this.facing,
+        speed,
+        vx: this.facing * speed,
+        vy: 0,
+        maxRange,
+        damage: this.contactDamage,
+        size,
+        style: 'ice',
+      });
+      return;
+    }
+
+    if (this.projectilePattern === 'ice-spread') {
+      const anglesDeg = this.isEnraged ? [-26, -13, 0, 13, 26] : [-18, 0, 18];
+      for (const deg of anglesDeg) {
+        const rad = (deg * Math.PI) / 180;
+        this.pendingProjectiles.push({
+          x: spawnX,
+          y: spawnY,
+          direction: this.facing,
+          speed,
+          vx: Math.cos(rad) * speed * this.facing,
+          vy: Math.sin(rad) * speed,
+          maxRange,
+          damage: this.contactDamage,
+          size,
+          style: 'ice',
+        });
+      }
+    }
+  }
+
   private enterIdle(): void {
     this.aiState = 'idle';
     this.aiTimer = this.getIdleDuration();
@@ -346,6 +459,7 @@ export class MidBossEnemy extends BaseBossEnemy {
       y: number;
       maxHp?: number;
       initialFacing?: 1 | -1;
+      projectilePattern?: BossProjectilePattern;
       visual?: IEnemyVisual;
     },
   ) {
@@ -359,6 +473,7 @@ export class MidBossEnemy extends BaseBossEnemy {
       height: cfg.height,
       maxHp: data.maxHp ?? cfg.hp,
       initialFacing: data.initialFacing ?? -1,
+      projectilePattern: data.projectilePattern ?? 'none',
       visual:
         data.visual ??
         new BossEnemyVisual({
@@ -399,11 +514,24 @@ export class MidBossEnemy extends BaseBossEnemy {
   protected getLeapHopCount(): number {
     return 1;
   }
+
+  protected getProjectileSpeed(): number {
+    return ENEMY_CONFIG.midBoss.projectileSpeed;
+  }
+
+  protected getProjectileRange(): number {
+    return ENEMY_CONFIG.midBoss.projectileRange;
+  }
+
+  protected getProjectileSize(): number {
+    return ENEMY_CONFIG.midBoss.projectileSize;
+  }
 }
 
 /**
  * 大ボス（BigBossEnemy）
  * - HP 50% 以下で怒りフェーズ（第2形態）へ移行し、速度UP＆2連大ジャンプ攻撃を行う
+ * - マップ3以降は3方向（怒り時5方向）の氷弾飛び道具も使用する
  */
 export class BigBossEnemy extends BaseBossEnemy {
   constructor(
@@ -413,6 +541,7 @@ export class BigBossEnemy extends BaseBossEnemy {
       y: number;
       maxHp?: number;
       initialFacing?: 1 | -1;
+      projectilePattern?: BossProjectilePattern;
       visual?: IEnemyVisual;
     },
   ) {
@@ -426,6 +555,7 @@ export class BigBossEnemy extends BaseBossEnemy {
       height: cfg.height,
       maxHp: data.maxHp ?? cfg.hp,
       initialFacing: data.initialFacing ?? -1,
+      projectilePattern: data.projectilePattern ?? 'none',
       visual:
         data.visual ??
         new BossEnemyVisual({
@@ -474,5 +604,19 @@ export class BigBossEnemy extends BaseBossEnemy {
 
   protected getLeapHopCount(): number {
     return this.isEnraged ? 2 : 1;
+  }
+
+  protected getProjectileSpeed(): number {
+    return this.isEnraged
+      ? ENEMY_CONFIG.boss.enragedProjectileSpeed
+      : ENEMY_CONFIG.boss.projectileSpeed;
+  }
+
+  protected getProjectileRange(): number {
+    return ENEMY_CONFIG.boss.projectileRange;
+  }
+
+  protected getProjectileSize(): number {
+    return ENEMY_CONFIG.boss.projectileSize;
   }
 }

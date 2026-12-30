@@ -16,8 +16,17 @@ export type EnemyKind =
   | 'spiky'
   | 'shooter'
   | 'mini'
+  | 'ice-armor'
+  | 'shield'
+  | 'heavy'
   | 'mid-boss'
   | 'boss';
+
+/** 敵の防御・耐性判定結果（火炎専用敵・正面盾ガード敵などで使用） */
+export interface AttackDefenseResult {
+  readonly blocked: boolean;
+  readonly reason?: 'fire-only' | 'shield-guard';
+}
 
 /** 敵更新時に必要に応じて参照できるコンテキスト（プレイヤー座標・トゲ等の危険地帯矩形・ボスアリーナ範囲） */
 export interface EnemyUpdateContext {
@@ -163,6 +172,17 @@ export abstract class Enemy {
   /** ボス系エネミー（中ボス・大ボス）か */
   public get isBoss(): boolean {
     return this.kind === 'mid-boss' || this.kind === 'boss';
+  }
+
+  /**
+   * プレイヤーからの攻撃が敵の耐性・盾ガードで弾かれるかを判定する。
+   * サブクラス（IceArmorEnemy / ShieldEnemy 等）でオーバーライドする。
+   */
+  public checkAttackDefense(
+    _skillId: string,
+    _attackerCenterX?: number,
+  ): AttackDefenseResult {
+    return { blocked: false };
   }
 
   /** 凍結状態を付与する（ボスは短縮時間） */

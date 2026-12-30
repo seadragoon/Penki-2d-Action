@@ -4,20 +4,28 @@ import {
   type Rect,
 } from '../../engine/physics/AABB';
 import { ENEMY_CONFIG } from '../config/constants';
-import { BigBossEnemy, MidBossEnemy } from './BossEnemy';
+import {
+  BigBossEnemy,
+  MidBossEnemy,
+  type BossProjectilePattern,
+} from './BossEnemy';
 import {
   approachValue,
   Enemy,
   hasFloorAhead,
   hasHazardAhead,
+  type AttackDefenseResult,
   type EnemyKind,
   type EnemyUpdateContext,
 } from './Enemy';
 import {
   FlyerEnemyVisual,
+  HeavyEnemyVisual,
+  IceArmorEnemyVisual,
   JumperEnemyVisual,
   MiniEnemyVisual,
   PatrolEnemyVisual,
+  ShieldEnemyVisual,
   ShooterEnemyVisual,
   SpikyEnemyVisual,
   type IEnemyVisual,
@@ -69,6 +77,8 @@ export interface EnemySpawnData {
   projectileRange?: number;
   /** プレイヤー索敵水平距離の上書き (px, shooter用) */
   detectRangeX?: number;
+  /** ボス用飛び道具パターン ('none' | 'ice-line' | 'ice-spread') */
+  projectilePattern?: BossProjectilePattern;
 }
 
 /**
@@ -838,6 +848,323 @@ export class MiniEnemy extends Enemy {
   }
 }
 
+/**
+ * 7. 氷結アーマー型エネミー（IceArmorEnemy）— マップ3〜
+ * - 踏みつけ無効＆通常攻撃・氷・雷が無効。火炎攻撃🔥（またはみかん無敵体当たり）のみダメージが通る
+ */
+export class IceArmorEnemy extends Enemy {
+  private readonly moveSpeed: number;
+  private readonly patrolRange?: number;
+  private readonly detectLedge: boolean;
+
+  constructor(
+    entityId: string,
+    data: Omit<EnemySpawnData, 'kind'> & { visual?: IEnemyVisual },
+  ) {
+    super({
+      entityId,
+      kind: 'ice-armor',
+      x: data.x,
+      y: data.y,
+      width: ENEMY_CONFIG.iceArmor.width,
+      height: ENEMY_CONFIG.iceArmor.height,
+      maxHp: data.maxHp ?? ENEMY_CONFIG.iceArmor.hp,
+      initialFacing: data.initialFacing ?? -1,
+      stompImmune: true,
+      visual: data.visual ?? new IceArmorEnemyVisual(),
+    });
+
+    this.moveSpeed = data.speed ?? ENEMY_CONFIG.iceArmor.moveSpeed;
+    this.patrolRange = data.patrolRange;
+    this.detectLedge = data.detectLedge ?? true;
+  }
+
+  public override checkAttackDefense(
+    skillId: string,
+    _attackerCenterX?: number,
+  ): AttackDefenseResult {
+    if (skillId === 'flame-breath' || skillId === 'mikan-touch') {
+      return { blocked: false };
+    }
+    return { blocked: true, reason: 'fire-only' };
+  }
+
+  protected updateBehavior(
+    dt: number,
+    solids: readonly Rect[],
+    oneWayPlatforms: readonly OneWayPlatformRect[],
+    context?: EnemyUpdateContext,
+  ): void {
+    if (this.isHurtStunned) {
+      this.vx = approachValue(this.vx, 0, 750 * dt);
+    } else {
+      if (this.patrolRange !== undefined && this.patrolRange > 0) {
+        if (this.facing === 1 && this.x >= this.spawnX + this.patrolRange) {
+          this.facing = -1;
+        } else if (this.facing === -1 && this.x <= this.spawnX - this.patrolRange) {
+          this.facing = 1;
+        }
+      }
+
+      const stepLookahead = Math.max(6, this.moveSpeed * dt + 4);
+      if (
+        hasHazardAhead(this.bounds, this.facing, context?.hazardRects, stepLookahead) ||
+        (this.grounded &&
+          this.detectLedge &&
+          !hasFloorAhead(this.bounds, this.facing, solids, oneWayPlatforms))
+      ) {
+        const opposite: 1 | -1 = this.facing === 1 ? -1 : 1;
+        if (
+          !hasHazardAhead(this.bounds, opposite, context?.hazardRects, stepLookahead) &&
+          (!this.grounded ||
+            !this.detectLedge ||
+            hasFloorAhead(this.bounds, opposite, solids, oneWayPlatforms))
+        ) {
+          this.facing = opposite;
+          this.vx = this.facing * this.moveSpeed;
+        } else {
+          this.vx = 0;
+        }
+      } else {
+        this.vx = this.facing * this.moveSpeed;
+      }
+    }
+
+    this.vy = Math.min(
+      this.vy + ENEMY_CONFIG.gravity * dt,
+      ENEMY_CONFIG.maxFallSpeed,
+    );
+
+    const result = moveAndSlideAABB(this.bounds, this.vx, this.vy, dt, solids, {
+      oneWayPlatforms,
+    });
+
+    this.x = result.x;
+    this.y = result.y;
+    this.vx = result.vx;
+    this.vy = result.vy;
+    this.grounded = result.grounded;
+
+    if (result.hitWallRight) {
+      this.facing = -1;
+    } else if (result.hitWallLeft) {
+      this.facing = 1;
+    }
+  }
+}
+
+/**
+ * 8. 盾持ち・ガード型エネミー（ShieldEnemy）— マップ3〜
+ * - 正面からの通常攻撃（羽・剣・衝撃波）を盾で弾く
+ * - 背後からの攻撃、上からの踏みつけ、火炎放射🔥（盾貫通）、氷・雷・みかん無敵は有効
+ */
+export class ShieldEnemy extends Enemy {
+  private readonly moveSpeed: number;
+  private readonly patrolRange?: number;
+  private readonly detectLedge: boolean;
+
+  constructor(
+    entityId: string,
+    data: Omit<EnemySpawnData, 'kind'> & { visual?: IEnemyVisual },
+  ) {
+    super({
+      entityId,
+      kind: 'shield',
+      x: data.x,
+      y: data.y,
+      width: ENEMY_CONFIG.shield.width,
+      height: ENEMY_CONFIG.shield.height,
+      maxHp: data.maxHp ?? ENEMY_CONFIG.shield.hp,
+      initialFacing: data.initialFacing ?? -1,
+      visual: data.visual ?? new ShieldEnemyVisual(),
+    });
+
+    this.moveSpeed = data.speed ?? ENEMY_CONFIG.shield.moveSpeed;
+    this.patrolRange = data.patrolRange;
+    this.detectLedge = data.detectLedge ?? true;
+  }
+
+  public override checkAttackDefense(
+    skillId: string,
+    attackerCenterX?: number,
+  ): AttackDefenseResult {
+    const isBlockablePhysical =
+      skillId === 'wing-swing' ||
+      skillId.startsWith('sword-slash') ||
+      skillId === 'sword-shockwave';
+    if (!isBlockablePhysical || attackerCenterX === undefined) {
+      return { blocked: false };
+    }
+
+    // 攻撃者が敵の向いている正面側にいれば盾でガードする
+    const attackerInFront =
+      this.facing === 1
+        ? attackerCenterX >= this.centerX
+        : attackerCenterX <= this.centerX;
+    return attackerInFront
+      ? { blocked: true, reason: 'shield-guard' }
+      : { blocked: false };
+  }
+
+  protected updateBehavior(
+    dt: number,
+    solids: readonly Rect[],
+    oneWayPlatforms: readonly OneWayPlatformRect[],
+    context?: EnemyUpdateContext,
+  ): void {
+    if (this.isHurtStunned) {
+      this.vx = approachValue(this.vx, 0, 750 * dt);
+    } else {
+      if (this.patrolRange !== undefined && this.patrolRange > 0) {
+        if (this.facing === 1 && this.x >= this.spawnX + this.patrolRange) {
+          this.facing = -1;
+        } else if (this.facing === -1 && this.x <= this.spawnX - this.patrolRange) {
+          this.facing = 1;
+        }
+      }
+
+      const stepLookahead = Math.max(6, this.moveSpeed * dt + 4);
+      if (
+        hasHazardAhead(this.bounds, this.facing, context?.hazardRects, stepLookahead) ||
+        (this.grounded &&
+          this.detectLedge &&
+          !hasFloorAhead(this.bounds, this.facing, solids, oneWayPlatforms))
+      ) {
+        const opposite: 1 | -1 = this.facing === 1 ? -1 : 1;
+        if (
+          !hasHazardAhead(this.bounds, opposite, context?.hazardRects, stepLookahead) &&
+          (!this.grounded ||
+            !this.detectLedge ||
+            hasFloorAhead(this.bounds, opposite, solids, oneWayPlatforms))
+        ) {
+          this.facing = opposite;
+          this.vx = this.facing * this.moveSpeed;
+        } else {
+          this.vx = 0;
+        }
+      } else {
+        this.vx = this.facing * this.moveSpeed;
+      }
+    }
+
+    this.vy = Math.min(
+      this.vy + ENEMY_CONFIG.gravity * dt,
+      ENEMY_CONFIG.maxFallSpeed,
+    );
+
+    const result = moveAndSlideAABB(this.bounds, this.vx, this.vy, dt, solids, {
+      oneWayPlatforms,
+    });
+
+    this.x = result.x;
+    this.y = result.y;
+    this.vx = result.vx;
+    this.vy = result.vy;
+    this.grounded = result.grounded;
+
+    if (result.hitWallRight) {
+      this.facing = -1;
+    } else if (result.hitWallLeft) {
+      this.facing = 1;
+    }
+  }
+}
+
+/**
+ * 9. 重装甲・タンク型エネミー（HeavyEnemy）— マップ3〜
+ * - 高HP（6）・大型サイズ・強ノックバック耐性を持ち、火炎放射の高火力で豪快に溶かすターゲット
+ */
+export class HeavyEnemy extends Enemy {
+  private readonly moveSpeed: number;
+  private readonly patrolRange?: number;
+  private readonly detectLedge: boolean;
+
+  constructor(
+    entityId: string,
+    data: Omit<EnemySpawnData, 'kind'> & { visual?: IEnemyVisual },
+  ) {
+    super({
+      entityId,
+      kind: 'heavy',
+      x: data.x,
+      y: data.y,
+      width: ENEMY_CONFIG.heavy.width,
+      height: ENEMY_CONFIG.heavy.height,
+      maxHp: data.maxHp ?? ENEMY_CONFIG.heavy.hp,
+      initialFacing: data.initialFacing ?? -1,
+      visual: data.visual ?? new HeavyEnemyVisual(),
+    });
+
+    this.knockbackResist = ENEMY_CONFIG.heavy.knockbackResist;
+    this.moveSpeed = data.speed ?? ENEMY_CONFIG.heavy.moveSpeed;
+    this.patrolRange = data.patrolRange;
+    this.detectLedge = data.detectLedge ?? true;
+  }
+
+  protected updateBehavior(
+    dt: number,
+    solids: readonly Rect[],
+    oneWayPlatforms: readonly OneWayPlatformRect[],
+    context?: EnemyUpdateContext,
+  ): void {
+    if (this.isHurtStunned) {
+      this.vx = approachValue(this.vx, 0, 900 * dt);
+    } else {
+      if (this.patrolRange !== undefined && this.patrolRange > 0) {
+        if (this.facing === 1 && this.x >= this.spawnX + this.patrolRange) {
+          this.facing = -1;
+        } else if (this.facing === -1 && this.x <= this.spawnX - this.patrolRange) {
+          this.facing = 1;
+        }
+      }
+
+      const stepLookahead = Math.max(6, this.moveSpeed * dt + 4);
+      if (
+        hasHazardAhead(this.bounds, this.facing, context?.hazardRects, stepLookahead) ||
+        (this.grounded &&
+          this.detectLedge &&
+          !hasFloorAhead(this.bounds, this.facing, solids, oneWayPlatforms))
+      ) {
+        const opposite: 1 | -1 = this.facing === 1 ? -1 : 1;
+        if (
+          !hasHazardAhead(this.bounds, opposite, context?.hazardRects, stepLookahead) &&
+          (!this.grounded ||
+            !this.detectLedge ||
+            hasFloorAhead(this.bounds, opposite, solids, oneWayPlatforms))
+        ) {
+          this.facing = opposite;
+          this.vx = this.facing * this.moveSpeed;
+        } else {
+          this.vx = 0;
+        }
+      } else {
+        this.vx = this.facing * this.moveSpeed;
+      }
+    }
+
+    this.vy = Math.min(
+      this.vy + ENEMY_CONFIG.gravity * dt,
+      ENEMY_CONFIG.maxFallSpeed,
+    );
+
+    const result = moveAndSlideAABB(this.bounds, this.vx, this.vy, dt, solids, {
+      oneWayPlatforms,
+    });
+
+    this.x = result.x;
+    this.y = result.y;
+    this.vx = result.vx;
+    this.vy = result.vy;
+    this.grounded = result.grounded;
+
+    if (result.hitWallRight) {
+      this.facing = -1;
+    } else if (result.hitWallLeft) {
+      this.facing = 1;
+    }
+  }
+}
+
 /** EnemySpawnData から対応する Enemy サブクラスインスタンスを生成するファクトリ */
 export function createEnemy(
   entityId: string,
@@ -857,6 +1184,12 @@ export function createEnemy(
       return new ShooterEnemy(entityId, { ...data, visual });
     case 'mini':
       return new MiniEnemy(entityId, { ...data, visual });
+    case 'ice-armor':
+      return new IceArmorEnemy(entityId, { ...data, visual });
+    case 'shield':
+      return new ShieldEnemy(entityId, { ...data, visual });
+    case 'heavy':
+      return new HeavyEnemy(entityId, { ...data, visual });
     case 'mid-boss':
       return new MidBossEnemy(entityId, { ...data, visual });
     case 'boss':

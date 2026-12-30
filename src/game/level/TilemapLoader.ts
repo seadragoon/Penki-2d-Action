@@ -1,8 +1,11 @@
 import { ENEMY_CONFIG, GIMMICK_CONFIG, PLAYER_CONFIG } from '../config/constants';
+import type { BossProjectilePattern } from '../entities/BossEnemy';
 import type { EnemyKind } from '../entities/Enemy';
 import type { EnemySpawnData } from '../entities/EnemyTypes';
 import type {
   CheckpointSpawnData,
+  FallingIcePlatformSpawnData,
+  IceWallSpawnData,
   MovingPlatformSpawnData,
   SpikeSpawnData,
   TreasureChestSpawnData,
@@ -95,6 +98,8 @@ export interface TilemapBossArenaEnemyJson {
   y?: number;
   maxHp?: number;
   initialFacing?: 1 | -1;
+  /** ボス用飛び道具パターン ('none' | 'ice-line' | 'ice-spread') */
+  projectilePattern?: BossProjectilePattern;
 }
 
 /** JSON 内でスクロール固定ボスアリーナを定義する形式 */
@@ -145,6 +150,8 @@ export interface TilemapStageJson {
   enemies?: readonly EnemySpawnData[];
   spikes?: readonly SpikeSpawnData[];
   movingPlatforms?: readonly MovingPlatformSpawnData[];
+  iceWalls?: readonly IceWallSpawnData[];
+  fallingIcePlatforms?: readonly FallingIcePlatformSpawnData[];
   checkpoints?: readonly CheckpointSpawnData[];
   chests?: readonly TreasureChestSpawnData[];
   items?: readonly StageItemSpawnData[];
@@ -159,6 +166,8 @@ export type TileCellSemantics =
   | { type: 'enemy'; kind: EnemyKind }
   | { type: 'spike' }
   | { type: 'movingPlatform'; axis: 'horizontal' | 'vertical' }
+  | { type: 'iceWall'; maxHits?: number }
+  | { type: 'fallingIce' }
   | { type: 'checkpoint' }
   | { type: 'chest'; contents: StageItemKind }
   | { type: 'item'; kind: StageItemKind }
@@ -179,9 +188,15 @@ const DEFAULT_CHAR_LEGEND: Record<string, TileCellSemantics> = {
   X: { type: 'enemy', kind: 'spiky' },
   R: { type: 'enemy', kind: 'shooter' },
   L: { type: 'enemy', kind: 'mini' },
+  A: { type: 'enemy', kind: 'ice-armor' },
+  U: { type: 'enemy', kind: 'shield' },
+  N: { type: 'enemy', kind: 'heavy' },
   '^': { type: 'spike' },
   H: { type: 'movingPlatform', axis: 'horizontal' },
   V: { type: 'movingPlatform', axis: 'vertical' },
+  Y: { type: 'iceWall', maxHits: 1 },
+  '4': { type: 'iceWall', maxHits: 4 },
+  I: { type: 'fallingIce' },
   M: { type: 'checkpoint' },
   K: { type: 'item', kind: 'cake' },
   O: { type: 'item', kind: 'mikan' },
@@ -314,6 +329,8 @@ export function parseTilemapStage(raw: TilemapStageJson): StageData {
   }
 
   const spikes = mergeSpikeTiles(matrix, rows, cols, tileSize);
+  const iceWalls = mergeIceWallTiles(matrix, rows, cols, tileSize);
+  const fallingIcePlatforms = mergeFallingIceTiles(matrix, rows, cols, tileSize);
 
   if (raw.enemies) {
     for (const e of raw.enemies) enemies.push({ ...e });
@@ -323,6 +340,12 @@ export function parseTilemapStage(raw: TilemapStageJson): StageData {
   }
   if (raw.movingPlatforms) {
     for (const mp of raw.movingPlatforms) movingPlatforms.push({ ...mp });
+  }
+  if (raw.iceWalls) {
+    for (const iw of raw.iceWalls) iceWalls.push({ ...iw });
+  }
+  if (raw.fallingIcePlatforms) {
+    for (const fi of raw.fallingIcePlatforms) fallingIcePlatforms.push({ ...fi });
   }
   if (raw.checkpoints) {
     for (const cp of raw.checkpoints) checkpoints.push({ ...cp });
@@ -360,6 +383,8 @@ export function parseTilemapStage(raw: TilemapStageJson): StageData {
     enemies,
     spikes,
     movingPlatforms,
+    iceWalls,
+    fallingIcePlatforms,
     checkpoints,
     chests,
     items,
@@ -419,6 +444,7 @@ function resolveBossArenas(
           y: e.y,
           maxHp: e.maxHp,
           initialFacing: e.initialFacing ?? -1,
+          projectilePattern: e.projectilePattern,
         };
       }
       const col =
@@ -430,6 +456,7 @@ function resolveBossArenas(
         ...base,
         maxHp: e.maxHp ?? base.maxHp,
         initialFacing: e.initialFacing ?? -1,
+        projectilePattern: e.projectilePattern,
       };
     });
 
@@ -481,6 +508,113 @@ function mergeSpikeTiles(
   return spikes;
 }
 
+/** 同じ耐久値の隣接する氷壁タイル ('Y' / '4') を1つの矩形氷壁に結合する */
+function mergeIceWallTiles(
+  matrix: readonly (readonly TileCellSemantics[])[],
+  rows: number,
+  cols: number,
+  tileSize: number,
+): IceWallSpawnData[] {
+  const visited: boolean[][] = Array.from({ length: rows }, () =>
+    Array<boolean>(cols).fill(false),
+  );
+  const walls: IceWallSpawnData[] = [];
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      if (visited[r]![c]) continue;
+      const cell = matrix[r]![c]!;
+      if (cell.type !== 'iceWall') continue;
+
+      const maxHits = cell.maxHits ?? GIMMICK_CONFIG.iceWall.defaultMaxHits;
+      let runWidth = 1;
+      while (c + runWidth < cols && !visited[r]![c + runWidth]) {
+        const next = matrix[r]![c + runWidth]!;
+        if (
+          next.type === 'iceWall' &&
+          (next.maxHits ?? GIMMICK_CONFIG.iceWall.defaultMaxHits) === maxHits
+        ) {
+          runWidth++;
+        } else {
+          break;
+        }
+      }
+
+      let runHeight = 1;
+      while (r + runHeight < rows) {
+        let canExtend = true;
+        for (let k = 0; k < runWidth; k++) {
+          if (visited[r + runHeight]![c + k]) {
+            canExtend = false;
+            break;
+          }
+          const below = matrix[r + runHeight]![c + k]!;
+          if (
+            below.type !== 'iceWall' ||
+            (below.maxHits ?? GIMMICK_CONFIG.iceWall.defaultMaxHits) !== maxHits
+          ) {
+            canExtend = false;
+            break;
+          }
+        }
+        if (!canExtend) break;
+        runHeight++;
+      }
+
+      for (let dr = 0; dr < runHeight; dr++) {
+        for (let dc = 0; dc < runWidth; dc++) {
+          visited[r + dr]![c + dc] = true;
+        }
+      }
+
+      walls.push({
+        x: c * tileSize,
+        y: r * tileSize,
+        width: runWidth * tileSize,
+        height: runHeight * tileSize,
+        maxHits,
+      });
+    }
+  }
+
+  return walls;
+}
+
+/** 横方向に連続する落ちる氷の足場記号 ('I') を1枚の足場に結合する */
+function mergeFallingIceTiles(
+  matrix: readonly (readonly TileCellSemantics[])[],
+  rows: number,
+  cols: number,
+  tileSize: number,
+): FallingIcePlatformSpawnData[] {
+  const platforms: FallingIcePlatformSpawnData[] = [];
+  const platH = Math.min(tileSize, GIMMICK_CONFIG.fallingIce.defaultHeight);
+
+  for (let r = 0; r < rows; r++) {
+    let c = 0;
+    while (c < cols) {
+      if (matrix[r]![c]!.type !== 'fallingIce') {
+        c++;
+        continue;
+      }
+      let runWidth = 1;
+      while (c + runWidth < cols && matrix[r]![c + runWidth]!.type === 'fallingIce') {
+        runWidth++;
+      }
+      platforms.push({
+        x: c * tileSize,
+        y: r * tileSize,
+        width: runWidth * tileSize,
+        height: platH,
+        oneWay: true,
+      });
+      c += runWidth;
+    }
+  }
+
+  return platforms;
+}
+
 /** タイル座標 (col, row) から横移動または縦移動リフト配置を生成する */
 function createMovingPlatformFromCell(
   axis: 'horizontal' | 'vertical',
@@ -530,7 +664,13 @@ function createEnemySpawnFromCell(
               ? ENEMY_CONFIG.shooter
               : kind === 'mini'
                 ? ENEMY_CONFIG.mini
-                : ENEMY_CONFIG.patrol;
+                : kind === 'ice-armor'
+                  ? ENEMY_CONFIG.iceArmor
+                  : kind === 'shield'
+                    ? ENEMY_CONFIG.shield
+                    : kind === 'heavy'
+                      ? ENEMY_CONFIG.heavy
+                      : ENEMY_CONFIG.patrol;
   return {
     kind,
     x: Math.round(col * tileSize + (tileSize - size.width) * 0.5),
