@@ -41,7 +41,12 @@ export interface BossArenaData {
 export type PlatformKind = 'ground' | 'ice' | 'stone' | 'bridge';
 
 /** ステージの背景・配色テーマ（ぬいぐるみの世界観に合わせたポップ＆ファンタジー配色） */
-export type StageThemeId = 'pastel-sky' | 'dream-twilight';
+export type StageThemeId =
+  | 'pastel-sky'
+  | 'dream-twilight'
+  | 'forest-morning'
+  | 'forest-deep'
+  | 'forest-castle';
 
 /** ステージ内の足場・地形ブロック定義 */
 export interface PlatformData extends Rect {

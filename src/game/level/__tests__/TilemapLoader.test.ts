@@ -186,9 +186,9 @@ describe('parseTilemapStage（タイルマップローダー）', () => {
   });
 });
 
-describe('本番ステージデータ（STAGES: 1-1〜1-5）の整合性検証', () => {
+describe('本番ステージデータ（STAGES: 1-1〜2-5）の整合性検証', () => {
   it('全ステージのスポーン地点がソリッド地形にめり込んでおらず、ゴール・宝箱・チェックポイント直下に足場が存在する', () => {
-    expect(STAGES).toHaveLength(5);
+    expect(STAGES).toHaveLength(10);
 
     for (const stage of STAGES) {
       expect(stage.width).toBeGreaterThanOrEqual(8000);

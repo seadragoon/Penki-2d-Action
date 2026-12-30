@@ -27,6 +27,18 @@ describe('ワールドマップ構成と進行解放ロジック', () => {
       '1-5',
     ]);
     expect(WORLDS.length).toBeGreaterThanOrEqual(2);
+
+    const world2 = getWorldById('world-2');
+    expect(world2.name).toBe('もりもりフォレスト');
+    expect(world2.theme).toBe('morimori-forest');
+    expect(world2.nodes.map((n) => n.id)).toEqual([
+      '2-1',
+      '2-2',
+      '2-3',
+      '2-4',
+      '2-5',
+    ]);
+    expect(world2.nodes.map((n) => n.stageIndex)).toEqual([5, 6, 7, 8, 9]);
   });
 
   it('ステージは 1-1 から順番に解放され、1-5 クリアで次のワールドが解放される', () => {

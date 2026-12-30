@@ -443,6 +443,7 @@ export class WorldMapScene extends Scene {
     const w = this.game.width;
     const h = this.game.height;
     const isStarry = world.theme === 'starry-sky';
+    const isForest = world.theme === 'morimori-forest';
     const isDebug = world.theme === 'debug-grid';
 
     const sky = new Graphics();
@@ -460,6 +461,38 @@ export class WorldMapScene extends Scene {
           .moveTo(0, gy)
           .lineTo(w, gy)
           .stroke({ color: 0x38bdf8, width: gy % 160 === 0 ? 1.5 : 1, alpha: gy % 160 === 0 ? 0.28 : 0.12 });
+      }
+    } else if (isForest) {
+      // もりもりフォレスト：空の島ではなく、画面いっぱいに広がる緑の陸地＋周囲を深い森で囲む
+      sky.rect(0, 0, w, h).fill(0x22c55e);
+      // 奥側（画面上部）の少し濃い森グラデーション＆手前側の明るい芝地
+      sky.rect(0, 0, w, h * 0.42).fill({ color: 0x15803d, alpha: 0.42 });
+      sky.rect(0, h * 0.52, w, h * 0.48).fill({ color: 0x4ade80, alpha: 0.35 });
+
+      // 左上（2-1）の明るい木漏れ日草原パッチ
+      sky.ellipse(260, 300, 230, 145).fill({ color: 0x86efac, alpha: 0.48 });
+      // 左下（2-2）の薄暗いイバラの谷パッチ
+      sky.ellipse(415, 495, 225, 115).fill({ color: 0x14532d, alpha: 0.34 });
+      // 中央〜右下（2-3）の巨木の根元広場パッチ
+      sky.ellipse(690, 480, 210, 110).fill({ color: 0x4ade80, alpha: 0.32 });
+
+      // 森の中を斜めに流れる小さなせせらぎ（2-1〜2-2のあいだを横切る清流）
+      sky
+        .moveTo(470, 95)
+        .quadraticCurveTo(420, 265, 240, 390)
+        .quadraticCurveTo(130, 465, 40, 560)
+        .stroke({ color: 0x0ea5e9, width: 34, alpha: 0.55 });
+      sky
+        .moveTo(470, 95)
+        .quadraticCurveTo(420, 265, 240, 390)
+        .quadraticCurveTo(130, 465, 40, 560)
+        .stroke({ color: 0x7dd3fc, width: 14, alpha: 0.55 });
+
+      // 淡い斜めの木漏れ日シャフト
+      for (const rx of [160, 460, 760]) {
+        sky
+          .poly([rx, 0, rx + 95, 0, rx - 80, h, rx - 175, h])
+          .fill({ color: 0xfef9c3, alpha: 0.08 });
       }
     } else if (isStarry) {
       sky.rect(0, 0, w, h).fill(0x1e1b4b);
@@ -492,30 +525,54 @@ export class WorldMapScene extends Scene {
       [130, 415, 6],
     ] as const;
     for (const [sx, sy, sr] of stars) {
-      this.drawDiamondStar(sky, sx, sy, sr, isStarry ? 0xfef08a : 0xffffff);
+      this.drawDiamondStar(
+        sky,
+        sx,
+        sy,
+        sr,
+        isStarry ? 0xfef08a : isForest ? 0xd9f99d : 0xffffff,
+      );
     }
 
     this.bgLayer.addChild(sky);
 
-    // 島の周囲の空をゆっくり流れる小さな浮遊雲
-    const cloudConfigs = [
-      { x: 110, y: 215, scale: 0.85, speed: 11 },
-      { x: 1090, y: 190, scale: 0.9, speed: 13 },
-      { x: 140, y: 515, scale: 0.95, speed: 14 },
-      { x: 1120, y: 490, scale: 0.85, speed: 10 },
-    ];
-    for (const cfg of cloudConfigs) {
-      const cg = new Graphics();
-      const cloudColor = isStarry ? 0xe9d5ff : 0xffffff;
-      const alpha = isStarry ? 0.32 : 0.72;
-      cg.roundRect(-44, -4, 88, 22, 11).fill({ color: cloudColor, alpha });
-      cg.circle(-20, -4, 18).fill({ color: cloudColor, alpha });
-      cg.circle(4, -11, 22).fill({ color: cloudColor, alpha });
-      cg.circle(24, -2, 16).fill({ color: cloudColor, alpha });
-      cg.position.set(cfg.x, cfg.y);
-      cg.scale.set(cfg.scale);
-      this.bgLayer.addChild(cg);
-      this.clouds.push({ graphic: cg, speed: cfg.speed });
+    // 島の周囲の空をゆっくり流れる小さな浮遊雲（森マップは陸地なので木漏れ日の光粒にする）
+    if (isForest) {
+      const moteConfigs = [
+        { x: 160, y: 230, scale: 0.9, speed: 9 },
+        { x: 520, y: 195, scale: 0.75, speed: 12 },
+        { x: 740, y: 310, scale: 0.85, speed: 10 },
+        { x: 1080, y: 420, scale: 0.8, speed: 8 },
+      ];
+      for (const cfg of moteConfigs) {
+        const mg = new Graphics();
+        mg.circle(0, 0, 9).fill({ color: 0xfef08a, alpha: 0.28 });
+        mg.circle(0, 0, 4).fill({ color: 0xfef9c3, alpha: 0.7 });
+        mg.position.set(cfg.x, cfg.y);
+        mg.scale.set(cfg.scale);
+        this.bgLayer.addChild(mg);
+        this.clouds.push({ graphic: mg, speed: cfg.speed });
+      }
+    } else {
+      const cloudConfigs = [
+        { x: 110, y: 215, scale: 0.85, speed: 11 },
+        { x: 1090, y: 190, scale: 0.9, speed: 13 },
+        { x: 140, y: 515, scale: 0.95, speed: 14 },
+        { x: 1120, y: 490, scale: 0.85, speed: 10 },
+      ];
+      for (const cfg of cloudConfigs) {
+        const cg = new Graphics();
+        const cloudColor = isStarry ? 0xe9d5ff : 0xffffff;
+        const alpha = isStarry ? 0.32 : 0.72;
+        cg.roundRect(-44, -4, 88, 22, 11).fill({ color: cloudColor, alpha });
+        cg.circle(-20, -4, 18).fill({ color: cloudColor, alpha });
+        cg.circle(4, -11, 22).fill({ color: cloudColor, alpha });
+        cg.circle(24, -2, 16).fill({ color: cloudColor, alpha });
+        cg.position.set(cfg.x, cfg.y);
+        cg.scale.set(cfg.scale);
+        this.bgLayer.addChild(cg);
+        this.clouds.push({ graphic: cg, speed: cfg.speed });
+      }
     }
   }
 
@@ -533,18 +590,23 @@ export class WorldMapScene extends Scene {
     this.nodeViews = [];
 
     const isStarry = world.theme === 'starry-sky';
+    const isForest = world.theme === 'morimori-forest';
 
     // 1. 1つの大きな島（立体的な側面・上面・ジオラマ装飾）
     const islandLayer = new Graphics();
-    this.drawOverheadIsland(islandLayer, isStarry);
+    if (isForest) {
+      this.drawForestIsland(islandLayer);
+    } else {
+      this.drawOverheadIsland(islandLayer, isStarry);
+    }
 
     // 2. 島の上を通る太いカーブ道
     const roadsLayer = new Graphics();
-    this.drawIslandRoads(roadsLayer, world, isStarry);
+    this.drawIslandRoads(roadsLayer, world, isStarry, isForest);
 
-    // 3. 島の前景装飾（道や丘に重なるふわふわ小雲など）
+    // 3. 島の前景装飾（道や丘に重なるふわふわ小雲・木漏れ日リーフなど）
     const fgDecorLayer = new Graphics();
-    this.drawIslandForegroundDecor(fgDecorLayer, isStarry);
+    this.drawIslandForegroundDecor(fgDecorLayer, isStarry, isForest);
 
     this.mapLayer.addChild(islandLayer, roadsLayer);
 
@@ -567,7 +629,7 @@ export class WorldMapScene extends Scene {
           .ellipse(0, 6, 48, 22)
           .stroke({ color: 0xfacc15, width: 5, alpha: 0.95 });
         ring.visible = i === this.selectedNodeIndex;
-        this.drawCastleNode(circle, unlocked, cleared, isStarry);
+        this.drawCastleNode(circle, unlocked, cleared, isStarry, isForest);
         nodeContainer.addChild(ring, circle);
 
         // お城の番号看板（ヨッシーアイランドの白い看板風）
@@ -874,11 +936,231 @@ export class WorldMapScene extends Scene {
     g.roundRect(cx + 2, eyeY, 3, 7, 1.5).fill(strokeColor);
   }
 
+  /**
+   * ワールド2「もりもりフォレスト」の陸地マップ（外周を木立で囲み、右奥にそびえる超巨大な大樹へ登る構図）を0から描画する。
+   */
+  private drawForestIsland(g: Graphics): void {
+    const w = this.game.width;
+    const h = this.game.height;
+
+    // 1. 外周をぐるっと囲む深い森の木立（上辺・左辺・右辺・下辺）
+    const borderCanopies: ReadonlyArray<readonly [number, number, number, number]> = [
+      // 上辺の森の壁（大樹の左側）
+      [60, 88, 72, 0x14532d],
+      [155, 82, 68, 0x166534],
+      [260, 76, 74, 0x14532d],
+      [370, 84, 66, 0x15803d],
+      [530, 96, 72, 0x14532d],
+      [635, 112, 68, 0x166534],
+      [725, 132, 62, 0x15803d],
+      // 左辺の森の壁
+      [42, 175, 68, 0x166534],
+      [34, 275, 74, 0x14532d],
+      [46, 380, 68, 0x15803d],
+      [38, 485, 74, 0x14532d],
+      [56, 585, 72, 0x166534],
+      // 右辺の森の壁
+      [w - 40, 145, 70, 0x14532d],
+      [w - 30, 255, 76, 0x166534],
+      [w - 36, 370, 72, 0x14532d],
+      [w - 42, 485, 76, 0x15803d],
+      [w - 58, 595, 74, 0x14532d],
+      // 下辺（UIパネル裏〜森の縁）
+      [180, h - 75, 70, 0x14532d],
+      [310, h - 68, 66, 0x166534],
+      [510, h - 64, 70, 0x14532d],
+      [760, h - 68, 68, 0x166534],
+      [1040, h - 72, 74, 0x14532d],
+    ];
+    for (const [cx, cy, r, color] of borderCanopies) {
+      g.circle(cx, cy, r).fill(color).stroke({ color: 0x052e16, width: 3 });
+      g.circle(cx - r * 0.22, cy - r * 0.24, r * 0.45).fill({
+        color: 0x22c55e,
+        alpha: 0.24,
+      });
+    }
+
+    // 2. 小川（2-1〜2-2間）にかかる小さな丸太橋
+    g.roundRect(226, 372, 46, 26, 5)
+      .fill(0x92400e)
+      .stroke({ color: 0x451a03, width: 2.5 });
+    for (const bx of [235, 246, 257]) {
+      g.moveTo(bx, 374).lineTo(bx, 396).stroke({ color: 0x451a03, width: 1.8 });
+    }
+
+    // 3. 左下（2-2付近）のイバラ茂み＆トゲツタ演出
+    const brambles: ReadonlyArray<readonly [number, number, number]> = [
+      [295, 520, 26],
+      [455, 535, 28],
+      [495, 430, 22],
+      [350, 425, 20],
+    ];
+    for (const [bx, by, br] of brambles) {
+      g.ellipse(bx, by, br, br * 0.62)
+        .fill(0x14532d)
+        .stroke({ color: 0x052e16, width: 2.2 });
+      // トゲツタのギザギザ模様
+      g.poly([bx - 10, by - 4, bx - 6, by - 13, bx - 1, by - 4]).fill(0x84cc16);
+      g.poly([bx + 3, by - 2, bx + 8, by - 11, bx + 12, by - 2]).fill(0x84cc16);
+    }
+
+    // 4. 森の内側に点在する中景の木々（2-1の並木道＆中央の林）
+    const innerTrees: ReadonlyArray<readonly [number, number, number, number]> = [
+      [155, 265, 24, 0x22c55e],
+      [330, 235, 26, 0x16a34a],
+      [380, 285, 20, 0x22c55e],
+      [560, 290, 28, 0x15803d],
+      [615, 345, 23, 0x16a34a],
+      [525, 365, 21, 0x22c55e],
+      [710, 320, 25, 0x15803d],
+      [1095, 340, 26, 0x16a34a],
+      [1085, 475, 24, 0x15803d],
+    ];
+    for (const [tx, ty, r, leafColor] of innerTrees) {
+      this.drawCuteForestTree(g, tx, ty, r, leafColor);
+    }
+
+    // 5. 右側にそびえ立つ超巨大な「大樹」（根元 2-3 → 太い幹の中腹 2-4 → てっぺんの樹冠 2-5）
+    const treeX = 895;
+    const baseRootY = 505;
+    const crownY = 185;
+    const trunkHalfW = 72;
+
+    // 大樹が地面へ落とす大きな影
+    g.ellipse(treeX, baseRootY + 26, 175, 48).fill({ color: 0x052e16, alpha: 0.34 });
+
+    // 地表に広がる太い根っこ（左・中央・右へ力強く伸びる）
+    g.poly([
+      treeX - trunkHalfW - 8,
+      baseRootY - 30,
+      treeX - trunkHalfW - 76,
+      baseRootY + 26,
+      treeX - trunkHalfW - 32,
+      baseRootY + 38,
+      treeX - 18,
+      baseRootY + 6,
+    ])
+      .fill(0x78350f)
+      .stroke({ color: 0x451a03, width: 3 });
+    g.poly([
+      treeX + trunkHalfW + 8,
+      baseRootY - 28,
+      treeX + trunkHalfW + 72,
+      baseRootY + 24,
+      treeX + trunkHalfW + 26,
+      baseRootY + 36,
+      treeX + 18,
+      baseRootY + 6,
+    ])
+      .fill(0x78350f)
+      .stroke({ color: 0x451a03, width: 3 });
+
+    // 背の高い大樹の主幹（根元 y=515 から樹冠 y=200 まで約315px そびえ立つ！）
+    g.poly([
+      treeX - trunkHalfW - 14,
+      baseRootY + 14,
+      treeX - trunkHalfW + 10,
+      crownY + 18,
+      treeX + trunkHalfW - 10,
+      crownY + 18,
+      treeX + trunkHalfW + 14,
+      baseRootY + 14,
+    ])
+      .fill(0x854d0e)
+      .stroke({ color: 0x451a03, width: 3.5 });
+
+    // 幹の縦木目ハイライト＆陰影ライン
+    for (const sx of [-42, -14, 16, 44]) {
+      g.roundRect(treeX + sx - 4, crownY + 36, 8, baseRootY - crownY - 34, 4).fill({
+        color: sx < 0 ? 0xb45309 : 0x451a03,
+        alpha: sx < 0 ? 0.48 : 0.3,
+      });
+    }
+
+    // 2-4 の中腹・幹に突き出た枝テラス（ここが 2-4「もりもり大樹タワー」の拠点！）
+    g.ellipse(885, 392, 62, 22).fill({ color: 0x451a03, alpha: 0.45 });
+    g.ellipse(885, 382, 58, 20)
+      .fill(0xb45309)
+      .stroke({ color: 0x451a03, width: 2.5 });
+    g.ellipse(885, 379, 48, 15).fill(0xd97706);
+
+    // 幹の脇から突き出るアクセント小枝＆葉っぱ
+    g.ellipse(treeX - trunkHalfW - 18, 305, 38, 22)
+      .fill(0x16a34a)
+      .stroke({ color: 0x14532d, width: 2.5 });
+    g.ellipse(treeX + trunkHalfW + 22, 330, 34, 20)
+      .fill(0x22c55e)
+      .stroke({ color: 0x14532d, width: 2.5 });
+
+    // 2-5 が載る大樹てっぺんの大きな樹冠テラス（もこもこ葉っぱの雲）
+    const crownLobes: ReadonlyArray<readonly [number, number, number, number]> = [
+      [treeX - 108, crownY + 12, 66, 44],
+      [treeX + 108, crownY + 14, 68, 44],
+      [treeX - 58, crownY - 22, 74, 48],
+      [treeX + 58, crownY - 20, 74, 48],
+      [treeX, crownY + 2, 132, 54],
+    ];
+    for (const [lx, ly, rx, ry] of crownLobes) {
+      g.ellipse(lx, ly, rx + 3, ry + 3).fill(0x14532d);
+    }
+    for (const [lx, ly, rx, ry] of crownLobes) {
+      g.ellipse(lx, ly, rx, ry).fill(0x16a34a);
+    }
+    g.ellipse(treeX + 5, crownY - 4, 118, 44).fill(0x4ade80);
+    g.ellipse(treeX + 10, crownY - 4, 92, 33).fill({ color: 0xbbf7d0, alpha: 0.45 });
+
+    // 6. 2-1入口の切り株＆赤キノコ・森の小花
+    g.ellipse(185, 326, 15, 7).fill(0x78350f).stroke({ color: 0x451a03, width: 2 });
+    g.ellipse(185, 319, 14, 6).fill(0xfde68a).stroke({ color: 0x78350f, width: 1.8 });
+    g.circle(285, 324, 6).fill(0xef4444).stroke({ color: 0x7f1d1d, width: 1.5 });
+    g.circle(283, 322, 2).fill(0xffffff);
+    g.circle(615, 515, 6.5).fill(0xef4444).stroke({ color: 0x7f1d1d, width: 1.5 });
+    g.circle(613, 513, 2).fill(0xffffff);
+
+    const flowers: ReadonlyArray<readonly [number, number, number]> = [
+      [210, 245, 0xfef08a],
+      [275, 265, 0xf472b6],
+      [315, 340, 0xffffff],
+      [545, 520, 0xfef08a],
+      [690, 535, 0xf97316],
+      [755, 445, 0xfef08a],
+    ];
+    for (const [fx, fy, color] of flowers) {
+      g.circle(fx, fy, 4.5).fill(color).stroke({ color: 0x14532d, width: 1.5 });
+    }
+  }
+
+  /** 森マップ用の可愛いもこもこ木（幹＋2段葉冠）を描画する */
+  private drawCuteForestTree(
+    g: Graphics,
+    cx: number,
+    baseY: number,
+    r: number,
+    leafColor: number,
+  ): void {
+    g.ellipse(cx, baseY + 3, r * 0.9, r * 0.32).fill({ color: 0x14532d, alpha: 0.22 });
+    g.roundRect(cx - r * 0.24, baseY - r * 0.9, r * 0.48, r * 0.95, 3)
+      .fill(0x92400e)
+      .stroke({ color: 0x451a03, width: 2 });
+    g.circle(cx, baseY - r * 1.15, r)
+      .fill(leafColor)
+      .stroke({ color: 0x14532d, width: 2.2 });
+    g.circle(cx - r * 0.25, baseY - r * 1.38, r * 0.48).fill({
+      color: 0x86efac,
+      alpha: 0.55,
+    });
+  }
+
   /** 島の上をうねる太い道（2次ベジェ曲線）を描画する */
-  private drawIslandRoads(g: Graphics, world: WorldMapData, isStarry: boolean): void {
-    const borderColor = isStarry ? 0x3b0764 : 0x94a3b8;
-    const unlockedRoadColor = 0xfef3c7;
-    const lockedRoadColor = isStarry ? 0xc4b5fd : 0xe2e8f0;
+  private drawIslandRoads(
+    g: Graphics,
+    world: WorldMapData,
+    isStarry: boolean,
+    isForest = false,
+  ): void {
+    const borderColor = isStarry ? 0x3b0764 : isForest ? 0x78350f : 0x94a3b8;
+    const unlockedRoadColor = isForest ? 0xfde68a : 0xfef3c7;
+    const lockedRoadColor = isStarry ? 0xc4b5fd : isForest ? 0xd6d3d1 : 0xe2e8f0;
 
     for (let i = 0; i < world.nodes.length - 1; i++) {
       const a = world.nodes[i]!;
@@ -962,8 +1244,26 @@ export class WorldMapScene extends Scene {
     }
   }
 
-  /** 島の輪郭や丘にふんわり重なる前景の白い小雲を描画する */
-  private drawIslandForegroundDecor(g: Graphics, isStarry: boolean): void {
+  /** 島の輪郭や丘にふんわり重なる前景の白い小雲を描画する（森マップでは雲を出さず手前の木立・葉のアクセント） */
+  private drawIslandForegroundDecor(
+    g: Graphics,
+    isStarry: boolean,
+    isForest = false,
+  ): void {
+    if (isForest) {
+      // 森マップの前景：大樹の樹冠脇に浮かぶ淡い木漏れ日ドットのみ
+      const glints: ReadonlyArray<readonly [number, number, number]> = [
+        [240, 240, 5],
+        [430, 445, 4],
+        [780, 270, 5],
+        [980, 230, 4],
+      ];
+      for (const [x, y, r] of glints) {
+        g.circle(x, y, r * 2).fill({ color: 0xfef08a, alpha: 0.16 });
+        g.circle(x, y, r).fill({ color: 0xfef9c3, alpha: 0.55 });
+      }
+      return;
+    }
     const c = isStarry ? 0xf3e8ff : 0xffffff;
     const puffs: ReadonlyArray<readonly [number, number, number]> = [
       [255, 395, 0.8],
@@ -984,24 +1284,31 @@ export class WorldMapScene extends Scene {
     unlocked: boolean,
     cleared: boolean,
     isStarry: boolean,
+    isForest = false,
   ): void {
     const wallColor = !unlocked
       ? 0x94a3b8
-      : isStarry
-        ? 0xe9d5ff
-        : 0xf1f5f9;
+      : isForest
+        ? 0xd6d3d1
+        : isStarry
+          ? 0xe9d5ff
+          : 0xf1f5f9;
     const wallShade = !unlocked
       ? 0x64748b
-      : isStarry
-        ? 0xc4b5fd
-        : 0xcbd5e1;
+      : isForest
+        ? 0xa8a29e
+        : isStarry
+          ? 0xc4b5fd
+          : 0xcbd5e1;
     const roofColor = !unlocked
       ? 0x64748b
       : cleared
         ? 0xf59e0b
-        : isStarry
-          ? 0x7c3aed
-          : 0xec4899;
+        : isForest
+          ? 0x15803d
+          : isStarry
+            ? 0x7c3aed
+            : 0xec4899;
     const stroke = 0x1e293b;
 
     // 足元の広場＆影

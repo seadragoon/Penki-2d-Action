@@ -31,6 +31,8 @@ interface ThemePalette {
   bridgeCream: number;
   flagPrimary: number;
   flagAccent: number;
+  /** 背景モチーフ種別（既定 'hills'、森テーマでは木立や古代遺跡柱を追加描画） */
+  bgStyle?: 'hills' | 'forest-trees' | 'forest-deep' | 'forest-ruins';
 }
 
 interface ParallaxLayerEntry {
@@ -91,6 +93,87 @@ const THEME_PALETTES: Record<StageThemeId, ThemePalette> = {
     flagPrimary: 0xf472b6,
     flagAccent: 0xfde047,
   },
+  // マップ2（2-1 / 2-4）: 朝の明るい木漏れ日＆青空樹冠の森
+  'forest-morning': {
+    skyTop: 0x7dd3fc,
+    skyHorizon: 0xd9f99d,
+    cloudColor: 0xffffff,
+    cloudAlpha: 0.85,
+    farMountain: 0x15803d,
+    hillBack: 0x22c55e,
+    hillFront: 0x4ade80,
+    starColor: 0xfef08a,
+    showMoon: false,
+    groundBase: 0x854d0e,
+    groundQuiltLine: 0x713f12,
+    groundFrosting: 0x4ade80,
+    groundHighlight: 0xbbf7d0,
+    candyBase: 0x22c55e,
+    candyTop: 0xdcfce7,
+    toyBlockBase: 0x92400e,
+    toyBlockBorder: 0x78350f,
+    toyBlockHighlight: 0xd97706,
+    bridgeBase: 0xb45309,
+    bridgeShadow: 0x78350f,
+    bridgeCream: 0xfde68a,
+    flagPrimary: 0xf97316,
+    flagAccent: 0xfef08a,
+    bgStyle: 'forest-trees',
+  },
+  // マップ2（2-2 / 2-3）: 深緑のイバラ奥森＆巨木エリア
+  'forest-deep': {
+    skyTop: 0x1e4d3b,
+    skyHorizon: 0x3f7a5c,
+    cloudColor: 0xbbf7d0,
+    cloudAlpha: 0.24,
+    farMountain: 0x064e3b,
+    hillBack: 0x14532d,
+    hillFront: 0x166534,
+    starColor: 0xd9f99d,
+    showMoon: false,
+    groundBase: 0x5c3a21,
+    groundQuiltLine: 0x452915,
+    groundFrosting: 0x16a34a,
+    groundHighlight: 0x86efac,
+    candyBase: 0x0d9488,
+    candyTop: 0x99f6e4,
+    toyBlockBase: 0x713f12,
+    toyBlockBorder: 0x422006,
+    toyBlockHighlight: 0xa16207,
+    bridgeBase: 0x92400e,
+    bridgeShadow: 0x451a03,
+    bridgeCream: 0xfcd34d,
+    flagPrimary: 0xeab308,
+    flagAccent: 0xfef08a,
+    bgStyle: 'forest-deep',
+  },
+  // マップ2（2-5）: 黄昏〜夜の苔とツタが絡む古代の森のお城
+  'forest-castle': {
+    skyTop: 0x312e59,
+    skyHorizon: 0x5b4b8a,
+    cloudColor: 0xc4b5fd,
+    cloudAlpha: 0.34,
+    farMountain: 0x1e1b4b,
+    hillBack: 0x2e2a5c,
+    hillFront: 0x14532d,
+    starColor: 0xfef08a,
+    showMoon: true,
+    groundBase: 0x4b5563,
+    groundQuiltLine: 0x374151,
+    groundFrosting: 0x22c55e,
+    groundHighlight: 0x86efac,
+    candyBase: 0x6366f1,
+    candyTop: 0xe0e7ff,
+    toyBlockBase: 0x64748b,
+    toyBlockBorder: 0x334155,
+    toyBlockHighlight: 0x94a3b8,
+    bridgeBase: 0x78716c,
+    bridgeShadow: 0x44403c,
+    bridgeCream: 0xd6d3d1,
+    flagPrimary: 0xf43f5e,
+    flagAccent: 0xfde047,
+    bgStyle: 'forest-ruins',
+  },
 };
 
 /**
@@ -107,6 +190,7 @@ export class StageView {
     const tileSize = stage.tileSize ?? 40;
 
     this.buildParallaxBackground(stage, palette);
+    this.buildTreeTrunkDecorations(stage, tileSize);
     this.buildPlatforms(stage.platforms, palette, tileSize);
     this.buildGoal(stage, palette);
   }
@@ -229,6 +313,59 @@ export class StageView {
         .stroke({ color: 0xffffff, width: 2, alpha: 0.22 });
     }
 
+    // 森テーマ固有の中景モチーフ（並木シルエット / 巨木の縦幹＆木漏れ日 / 古代遺跡の石柱）
+    if (palette.bgStyle === 'forest-trees') {
+      for (let tx = 80; tx < midSpanW; tx += 220) {
+        const treeH = 210 + ((tx * 13) % 90);
+        midG
+          .rect(tx - 16, midBaseY - treeH, 32, treeH)
+          .fill({ color: 0x78350f, alpha: 0.24 });
+        midG
+          .circle(tx, midBaseY - treeH, 68)
+          .fill({ color: 0x16a34a, alpha: 0.28 })
+          .circle(tx - 42, midBaseY - treeH + 26, 46)
+          .fill({ color: 0x22c55e, alpha: 0.25 })
+          .circle(tx + 42, midBaseY - treeH + 26, 46)
+          .fill({ color: 0x15803d, alpha: 0.25 });
+      }
+      // やわらかい斜めの木漏れ日シャフト
+      for (let rx = 180; rx < midSpanW; rx += 460) {
+        midG
+          .poly([rx, -40, rx + 75, -40, rx - 90, midBaseY, rx - 165, midBaseY])
+          .fill({ color: 0xfef9c3, alpha: 0.14 });
+      }
+    } else if (palette.bgStyle === 'forest-deep') {
+      // 奥森・巨木エリア：画面上下を貫く太い巨木の幹シルエット＋淡い木漏れ日
+      for (let tx = 90; tx < midSpanW; tx += 280) {
+        const trunkW = 54 + ((tx * 7) % 34);
+        midG
+          .rect(tx - trunkW * 0.5, -40, trunkW, midBaseY + 60)
+          .fill({ color: 0x052e16, alpha: 0.34 });
+        midG
+          .rect(tx - trunkW * 0.22, -40, trunkW * 0.18, midBaseY + 60)
+          .fill({ color: 0x166534, alpha: 0.22 });
+      }
+      for (let rx = 210; rx < midSpanW; rx += 520) {
+        midG
+          .poly([rx, -40, rx + 55, -40, rx - 80, midBaseY, rx - 135, midBaseY])
+          .fill({ color: 0xd9f99d, alpha: 0.09 });
+      }
+    } else if (palette.bgStyle === 'forest-ruins') {
+      // 古代城：石柱とアーチシルエット＋垂れ下がるツタ
+      for (let px = 110; px < midSpanW; px += 300) {
+        midG
+          .rect(px - 24, -40, 48, midBaseY + 60)
+          .fill({ color: 0x1e1b4b, alpha: 0.36 });
+        midG
+          .rect(px - 32, 70, 64, 18)
+          .fill({ color: 0x312e81, alpha: 0.4 });
+        // ツタの垂れ下がり
+        midG
+          .roundRect(px + 12, 88, 6, 110 + ((px * 11) % 70), 3)
+          .fill({ color: 0x22c55e, alpha: 0.32 });
+      }
+    }
+
     midLayer.addChild(midG);
     bgRoot.addChild(midLayer);
     this.parallaxLayers.push({
@@ -266,6 +403,68 @@ export class StageView {
     });
 
     this.container.addChild(bgRoot);
+  }
+
+  /**
+   * 通り抜け可能な木の幹装飾（タイル記号 '|'）を縦方向に連結して描画する。
+   * 当たり判定を持たないため、プレイヤーは木の幹の前を歩いて通過でき、上部の枝足場へ登ることもできる。
+   */
+  private buildTreeTrunkDecorations(stage: StageData, tileSize: number): void {
+    const trunkMarkers = stage.markers?.filter((m) => m.symbol === '|') ?? [];
+    if (trunkMarkers.length === 0) return;
+
+    // 列ごとにソートして縦連続区間を1本の幹としてまとめる
+    const byCol = new Map<number, number[]>();
+    for (const m of trunkMarkers) {
+      const list = byCol.get(m.col);
+      if (list) {
+        list.push(m.row);
+      } else {
+        byCol.set(m.col, [m.row]);
+      }
+    }
+
+    const g = new Graphics();
+    for (const [col, rows] of byCol) {
+      rows.sort((a, b) => a - b);
+      let startRow = rows[0]!;
+      let prevRow = startRow;
+
+      const drawSegment = (fromRow: number, toRow: number): void => {
+        const x = col * tileSize + 4;
+        const y = fromRow * tileSize - 6;
+        const w = tileSize - 8;
+        const h = (toRow - fromRow + 1) * tileSize + 10;
+
+        // 幹本体（通り抜け可能とひと目で分かる淡く半透明なウッドブラウン）
+        g.roundRect(x, y, w, h, 6)
+          .fill({ color: 0xa16207, alpha: 0.42 })
+          .stroke({ color: 0x713f12, width: 1.5, alpha: 0.35 });
+        // 控えめな木目のハイライト筋と影筋
+        g.roundRect(x + 5, y + 6, 5, Math.max(8, h - 14), 2.5).fill({
+          color: 0xfde68a,
+          alpha: 0.25,
+        });
+        g.roundRect(x + w - 8, y + 6, 4, Math.max(8, h - 14), 2).fill({
+          color: 0x451a03,
+          alpha: 0.18,
+        });
+      };
+
+      for (let i = 1; i < rows.length; i++) {
+        const r = rows[i]!;
+        if (r === prevRow + 1) {
+          prevRow = r;
+        } else {
+          drawSegment(startRow, prevRow);
+          startRow = r;
+          prevRow = r;
+        }
+      }
+      drawSegment(startRow, prevRow);
+    }
+
+    this.container.addChild(g);
   }
 
   /** 地形ブロック（キルト風大地・マカロン浮き床・積み木ブロック・ビスケット桟橋）を描画 */

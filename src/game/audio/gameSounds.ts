@@ -63,7 +63,10 @@ const SAMPLE_RATE = 22050;
 
 /** ステージテーマに対応する BGM ID を返す */
 export function getBgmIdForTheme(theme: StageThemeId | undefined): GameBgmId {
-  return theme === 'dream-twilight' ? 'bgm-dream-twilight' : 'bgm-pastel-sky';
+  if (theme === 'dream-twilight' || theme === 'forest-deep' || theme === 'forest-castle') {
+    return 'bgm-dream-twilight';
+  }
+  return 'bgm-pastel-sky';
 }
 
 /**

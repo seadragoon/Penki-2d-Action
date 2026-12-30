@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import debugStage1Json from '../data/debug/debug-stage1.json';
 import debugStage2Json from '../data/debug/debug-stage2.json';
-import { WORLD1_STAGE_JSONS } from '../stages';
+import { WORLD1_STAGE_JSONS, WORLD2_STAGE_JSONS } from '../stages';
 import { validateTilemapStageJson } from '../StageValidator';
 import {
   composeSectionsToGrid,
@@ -227,5 +227,57 @@ describe('sections 横連結 ＆ StageValidator（自動ステージ品質チェ
     expect(invalidRes.errors.some((e) => e.includes('spiky'))).toBe(true);
     expect(invalidRes.errors.some((e) => e.includes('shooter'))).toBe(true);
     expect(invalidRes.errors.some((e) => e.includes('mini'))).toBe(true);
+  });
+
+  it('マップ2（もりもりフォレスト: 2-1〜2-5）の全ステージが品質基準・テーマ・ボスHP目安を満たす', () => {
+    expect(WORLD2_STAGE_JSONS).toHaveLength(5);
+
+    for (const raw of WORLD2_STAGE_JSONS) {
+      const res = validateTilemapStageJson(raw, {
+        forbiddenItems: ['sword', 'chili'],
+        minCakes: 2,
+        maxCakes: 2,
+      });
+      expect(res.errors, `${raw.id} のバリデーションエラー`).toEqual([]);
+      expect(res.valid).toBe(true);
+      expect(res.summary.sectionCount).toBeGreaterThanOrEqual(8);
+      expect(res.summary.cols).toBeGreaterThanOrEqual(200);
+      expect(res.summary.chestContents.length).toBeGreaterThanOrEqual(1);
+    }
+
+    // 2-1: forest-morning・mini群れあり・木の上部に宝箱(みかん)
+    const w2_1 = parseTilemapStage(WORLD2_STAGE_JSONS[0]!);
+    expect(w2_1.theme).toBe('forest-morning');
+    expect(w2_1.enemies?.some((e) => e.kind === 'mini')).toBe(true);
+    expect(w2_1.chests?.map((c) => c.contents)).toEqual(['mikan']);
+
+    // 2-2: forest-deep・spiky初登場・下に降りて左に戻ると宝箱(1UP)
+    const w2_2 = parseTilemapStage(WORLD2_STAGE_JSONS[1]!);
+    expect(w2_2.theme).toBe('forest-deep');
+    expect(w2_2.enemies?.some((e) => e.kind === 'spiky')).toBe(true);
+    expect(w2_2.chests?.map((c) => c.contents)).toEqual(['doctor-yellow']);
+
+    // 2-3: forest-deep・shooter初登場・中ボス(HP 11)
+    const w2_3 = parseTilemapStage(WORLD2_STAGE_JSONS[2]!);
+    expect(w2_3.theme).toBe('forest-deep');
+    expect(w2_3.enemies?.some((e) => e.kind === 'shooter')).toBe(true);
+    expect(w2_3.bossArenas).toHaveLength(1);
+    expect(w2_3.bossArenas?.[0]?.tier).toBe('mid-boss');
+    expect(w2_3.bossArenas?.[0]?.enemies[0]?.maxHp).toBe(11);
+
+    // 2-4: forest-morning・48行の縦スクロール大樹タワー・宝箱(1UP)
+    const w2_4Val = validateTilemapStageJson(WORLD2_STAGE_JSONS[3]!);
+    const w2_4 = parseTilemapStage(WORLD2_STAGE_JSONS[3]!);
+    expect(w2_4Val.summary.rows).toBe(48);
+    expect(w2_4.theme).toBe('forest-morning');
+    expect(w2_4.chests?.map((c) => c.contents)).toEqual(['doctor-yellow']);
+
+    // 2-5: forest-castle・大ボス(HP 17)・宝箱(みかん)
+    const w2_5 = parseTilemapStage(WORLD2_STAGE_JSONS[4]!);
+    expect(w2_5.theme).toBe('forest-castle');
+    expect(w2_5.bossArenas).toHaveLength(1);
+    expect(w2_5.bossArenas?.[0]?.tier).toBe('boss');
+    expect(w2_5.bossArenas?.[0]?.enemies[0]?.maxHp).toBe(17);
+    expect(w2_5.chests?.map((c) => c.contents)).toEqual(['mikan']);
   });
 });
