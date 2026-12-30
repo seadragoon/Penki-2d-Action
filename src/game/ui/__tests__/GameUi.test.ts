@@ -4,6 +4,7 @@ import { DEFAULT_KEY_BINDINGS, SCREEN_HEIGHT, SCREEN_WIDTH } from '../../config/
 import { formatHudTime, formatScore, GameHud } from '../GameHud';
 import { GameOverModal } from '../GameOverModal';
 import { PauseModal } from '../PauseModal';
+import { computeStageProgressRatio } from '../../scenes/GameScene';
 
 beforeAll(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(((
@@ -115,7 +116,7 @@ describe('UI / HUD レイヤー（GameHud / PauseModal / GameOverModal）', () =
     expect(hud.view.children.length).toBeGreaterThan(0);
   });
 
-  it('PauseModal: キーボード選択で resume / retry / title の各アクションを返す', () => {
+  it('PauseModal: キーボード選択で resume / world-map / title の各アクションを返す', () => {
     input = new InputManager(DEFAULT_KEY_BINDINGS);
     const modal = new PauseModal({
       screenWidth: SCREEN_WIDTH,
@@ -140,14 +141,14 @@ describe('UI / HUD レイヤー（GameHud / PauseModal / GameOverModal）', () =
     input.endFrame();
     input.setVirtualAction('confirm', false);
 
-    // 右キー1回 (index 1) で retry
+    // 右キー1回 (index 1) で world-map
     input.setVirtualAction('right', true);
     expect(modal.handleInput(input)).toBeNull();
     input.endFrame();
     input.setVirtualAction('right', false);
 
     input.setVirtualAction('confirm', true);
-    expect(modal.handleInput(input)).toBe('retry');
+    expect(modal.handleInput(input)).toBe('world-map');
     input.endFrame();
     input.setVirtualAction('confirm', false);
 
@@ -192,5 +193,33 @@ describe('UI / HUD レイヤー（GameHud / PauseModal / GameOverModal）', () =
     input.setVirtualAction('confirm', true);
     expect(modal.handleInput(input)).toBe('title');
     input.endFrame();
+  });
+
+  it('computeStageProgressRatio: 縦長ステージでは Y 座標（縦方向）で進行度とチェックポイント比率を計算する', () => {
+    const verticalStage = {
+      width: 1280,
+      height: 3840,
+      spawn: { x: 120, y: 3632 }, // 足元 = 3632 + 48 = 3680
+      goal: { x: 1080, y: 196, width: 48, height: 84 }, // 足元 = 196 + 84 = 280
+    };
+
+    // スタート地点では横移動しても 0（縦に進んでいないため）
+    expect(computeStageProgressRatio(verticalStage, 120, 3680, 48)).toBe(0);
+    expect(computeStageProgressRatio(verticalStage, 1080, 3680, 48)).toBe(0);
+
+    // ちょうど中間高さ（足元 = 1980）で 0.5
+    expect(computeStageProgressRatio(verticalStage, 600, 1980, 48)).toBeCloseTo(0.5, 5);
+
+    // ゴール高さ（足元 = 280）で 1.0
+    expect(computeStageProgressRatio(verticalStage, 1080, 280, 48)).toBe(1);
+
+    // 横長ステージでは従来通り X 座標で計算する
+    const horizontalStage = {
+      width: 8320,
+      height: 800,
+      spawn: { x: 120, y: 552 },
+      goal: { x: 8120, y: 516, width: 48, height: 84 },
+    };
+    expect(computeStageProgressRatio(horizontalStage, 4120, 552, 48)).toBeCloseTo(0.5, 5);
   });
 });

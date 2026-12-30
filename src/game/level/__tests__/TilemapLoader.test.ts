@@ -191,8 +191,14 @@ describe('本番ステージデータ（STAGES: 1-1〜2-5）の整合性検証',
     expect(STAGES).toHaveLength(10);
 
     for (const stage of STAGES) {
-      expect(stage.width).toBeGreaterThanOrEqual(8000);
-      expect(stage.height).toBeGreaterThanOrEqual(800);
+      if (stage.id === '2-4') {
+        // 2-4 は横1画面固定の完全縦スクロールステージ
+        expect(stage.width).toBe(1280);
+        expect(stage.height).toBeGreaterThanOrEqual(3200);
+      } else {
+        expect(stage.width).toBeGreaterThanOrEqual(8000);
+        expect(stage.height).toBeGreaterThanOrEqual(800);
+      }
 
       const solids = stage.platforms.filter((p) => !isOneWayPlatform(p));
       const oneWays = stage.platforms.filter((p) => isOneWayPlatform(p));

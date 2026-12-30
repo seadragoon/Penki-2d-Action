@@ -3,7 +3,7 @@ import type { InputManager } from '../../engine/input/InputManager';
 import { formatHudTime, formatScore } from './GameHud';
 import { PopButton } from './PopButton';
 
-export type PauseMenuAction = 'resume' | 'retry' | 'title';
+export type PauseMenuAction = 'resume' | 'world-map' | 'title';
 
 export interface PauseModalOpenParams {
   stageName: string;
@@ -26,7 +26,7 @@ export class PauseModal {
   private readonly statsText: Text;
   private readonly controlsGuideText: Text;
   private readonly resumeBtn: PopButton;
-  private readonly retryBtn: PopButton;
+  private readonly worldMapBtn: PopButton;
   private readonly titleBtn: PopButton;
   private readonly muteBtn: PopButton;
 
@@ -110,33 +110,33 @@ export class PauseModal {
 
     this.resumeBtn = new PopButton({
       label: '▶ つづける',
-      width: 196,
+      width: 184,
       height: 52,
-      fontSize: 18,
+      fontSize: 17.5,
       variant: 'primary',
       onClick: () => options.onAction('resume'),
     });
-    this.resumeBtn.view.position.set(cx - 196, cy + 106);
+    this.resumeBtn.view.position.set(cx - 200, cy + 106);
 
-    this.retryBtn = new PopButton({
-      label: '↻ やりなおす',
-      width: 176,
+    this.worldMapBtn = new PopButton({
+      label: '🗺 マップに戻る',
+      width: 192,
       height: 52,
-      fontSize: 17,
+      fontSize: 16.5,
       variant: 'secondary',
-      onClick: () => options.onAction('retry'),
+      onClick: () => options.onAction('world-map'),
     });
-    this.retryBtn.view.position.set(cx + 4, cy + 106);
+    this.worldMapBtn.view.position.set(cx + 2, cy + 106);
 
     this.titleBtn = new PopButton({
       label: '⌂ タイトルへ',
       width: 172,
       height: 52,
-      fontSize: 17,
+      fontSize: 16.5,
       variant: 'ghost',
       onClick: () => options.onAction('title'),
     });
-    this.titleBtn.view.position.set(cx + 194, cy + 106);
+    this.titleBtn.view.position.set(cx + 198, cy + 106);
 
     this.muteBtn = new PopButton({
       label: '🔊 音: ON',
@@ -173,7 +173,7 @@ export class PauseModal {
       guideBox,
       this.controlsGuideText,
       this.resumeBtn.view,
-      this.retryBtn.view,
+      this.worldMapBtn.view,
       this.titleBtn.view,
       this.muteBtn.view,
       footerHint,
@@ -232,7 +232,7 @@ export class PauseModal {
 
     if (input.isJustPressed('confirm') || input.isJustPressed('jump')) {
       if (this.selectedIndex === 0) return 'resume';
-      if (this.selectedIndex === 1) return 'retry';
+      if (this.selectedIndex === 1) return 'world-map';
       return 'title';
     }
 
@@ -241,7 +241,7 @@ export class PauseModal {
 
   private updateSelectionVisual(): void {
     this.resumeBtn.setSelected(this.selectedIndex === 0);
-    this.retryBtn.setSelected(this.selectedIndex === 1);
+    this.worldMapBtn.setSelected(this.selectedIndex === 1);
     this.titleBtn.setSelected(this.selectedIndex === 2);
   }
 }

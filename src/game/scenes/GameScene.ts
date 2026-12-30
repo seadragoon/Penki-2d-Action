@@ -84,6 +84,31 @@ import { StoryScene } from './StoryScene';
 import { TitleScene } from './TitleScene';
 import { WorldMapScene } from './WorldMapScene';
 
+/**
+ * ステージの進行割合（0〜1）を算出する。
+ * - 縦が横より長いステージ（stage.height > stage.width）の場合は Y 座標（足元基準）で縦方向進捗を計算する。
+ *   下から上へ登る構成・上から下へ降りる構成の双方で 0→1 になる。
+ * - それ以外の横スクロールステージでは従来通り X 座標で横方向進捗を計算する。
+ */
+export function computeStageProgressRatio(
+  stage: Pick<StageData, 'width' | 'height' | 'spawn' | 'goal'>,
+  posX: number,
+  posBottomY: number,
+  playerHeight: number = PLAYER_CONFIG.hitboxHeight,
+): number {
+  if (stage.height > stage.width) {
+    const startBottomY = stage.spawn.y + playerHeight;
+    const goalBottomY = stage.goal.y + stage.goal.height;
+    const spanY = goalBottomY - startBottomY;
+    if (Math.abs(spanY) < 1) return 0;
+    return Math.max(0, Math.min(1, (posBottomY - startBottomY) / spanY));
+  }
+
+  const startX = stage.spawn.x;
+  const goalX = Math.max(startX + 1, stage.goal.x);
+  return Math.max(0, Math.min(1, (posX - startX) / (goalX - startX)));
+}
+
 /** ステージ初回クリア後に自動再生するストーリーのマッピング */
 const STAGE_CLEAR_STORIES: Partial<Record<string, StoryId>> = {
   '1-5': 'world1-clear',
@@ -606,10 +631,8 @@ export class GameScene extends Scene {
       return;
     }
 
-    if (action === 'retry') {
-      this.stageRetries++;
-      this.score = this.stageStartScore;
-      this.loadStage(this.stageIndex, false);
+    if (action === 'world-map') {
+      this.returnToWorldMap();
       return;
     }
 
@@ -2359,13 +2382,19 @@ export class GameScene extends Scene {
 
   /** HUD へ最新のプレイヤー状態・進行割合・スコア・残機を反映する */
   private refreshHud(dt: number): void {
-    const startX = this.currentStage.spawn.x;
-    const goalX = Math.max(startX + 1, this.currentStage.goal.x);
-    const span = goalX - startX;
-
-    const progressRatio = Math.max(0, Math.min(1, (this.player.x - startX) / span));
+    const progressRatio = computeStageProgressRatio(
+      this.currentStage,
+      this.player.x,
+      this.player.y + this.player.height,
+      this.player.height,
+    );
     const checkpointMarkers = this.checkpoints.map((cp) => ({
-      ratio: Math.max(0, Math.min(1, (cp.bounds.x - startX) / span)),
+      ratio: computeStageProgressRatio(
+        this.currentStage,
+        cp.bounds.x,
+        cp.bounds.y + cp.bounds.height,
+        this.player.height,
+      ),
       activated: cp.isActivated,
     }));
 

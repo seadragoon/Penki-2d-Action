@@ -240,8 +240,14 @@ describe('sections 横連結 ＆ StageValidator（自動ステージ品質チェ
       });
       expect(res.errors, `${raw.id} のバリデーションエラー`).toEqual([]);
       expect(res.valid).toBe(true);
-      expect(res.summary.sectionCount).toBeGreaterThanOrEqual(8);
-      expect(res.summary.cols).toBeGreaterThanOrEqual(200);
+      if (raw.id === '2-4') {
+        // 2-4 は横1画面(32列)固定の完全縦スクロール大樹タワー
+        expect(res.summary.cols).toBe(32);
+        expect(res.summary.rows).toBeGreaterThanOrEqual(80);
+      } else {
+        expect(res.summary.sectionCount).toBeGreaterThanOrEqual(8);
+        expect(res.summary.cols).toBeGreaterThanOrEqual(200);
+      }
       expect(res.summary.chestContents.length).toBeGreaterThanOrEqual(1);
     }
 
@@ -265,19 +271,23 @@ describe('sections 横連結 ＆ StageValidator（自動ステージ品質チェ
     expect(w2_3.bossArenas?.[0]?.tier).toBe('mid-boss');
     expect(w2_3.bossArenas?.[0]?.enemies[0]?.maxHp).toBe(11);
 
-    // 2-4: forest-morning・48行の縦スクロール大樹タワー・宝箱(1UP)
+    // 2-4: forest-morning・横32列×縦96行の完全縦スクロール大樹タワー・宝箱(1UP)
     const w2_4Val = validateTilemapStageJson(WORLD2_STAGE_JSONS[3]!);
     const w2_4 = parseTilemapStage(WORLD2_STAGE_JSONS[3]!);
-    expect(w2_4Val.summary.rows).toBe(48);
+    expect(w2_4Val.summary.cols).toBe(32);
+    expect(w2_4Val.summary.rows).toBe(96);
     expect(w2_4.theme).toBe('forest-morning');
     expect(w2_4.chests?.map((c) => c.contents)).toEqual(['doctor-yellow']);
 
-    // 2-5: forest-castle・大ボス(HP 17)・宝箱(みかん)
+    // 2-5: forest-castle・48行(木登り→城内→屋上大ボス HP 17)・みかん無し・宝箱(1UP)
+    const w2_5Val = validateTilemapStageJson(WORLD2_STAGE_JSONS[4]!);
     const w2_5 = parseTilemapStage(WORLD2_STAGE_JSONS[4]!);
+    expect(w2_5Val.summary.rows).toBe(48);
+    expect(w2_5Val.summary.itemCounts.mikan).toBe(0);
     expect(w2_5.theme).toBe('forest-castle');
     expect(w2_5.bossArenas).toHaveLength(1);
     expect(w2_5.bossArenas?.[0]?.tier).toBe('boss');
     expect(w2_5.bossArenas?.[0]?.enemies[0]?.maxHp).toBe(17);
-    expect(w2_5.chests?.map((c) => c.contents)).toEqual(['mikan']);
+    expect(w2_5.chests?.map((c) => c.contents)).toEqual(['doctor-yellow']);
   });
 });

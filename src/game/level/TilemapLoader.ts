@@ -29,9 +29,9 @@ export const DEFAULT_GOAL_HEIGHT = 84;
 const THEME_DEFAULT_SKY_COLOR: Record<StageThemeId, number> = {
   'pastel-sky': 0x8be0ff,
   'dream-twilight': 0x6467f2,
-  'forest-morning': 0x7dd3fc,
-  'forest-deep': 0x1e4d3b,
-  'forest-castle': 0x312e59,
+  'forest-morning': 0x60a5fa,
+  'forest-deep': 0x3b82f6,
+  'forest-castle': 0x0f1f2e,
 };
 
 /**

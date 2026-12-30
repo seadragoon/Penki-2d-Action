@@ -463,37 +463,27 @@ export class WorldMapScene extends Scene {
           .stroke({ color: 0x38bdf8, width: gy % 160 === 0 ? 1.5 : 1, alpha: gy % 160 === 0 ? 0.28 : 0.12 });
       }
     } else if (isForest) {
-      // もりもりフォレスト：空の島ではなく、画面いっぱいに広がる緑の陸地＋周囲を深い森で囲む
+      // もりもりフォレスト：動ける場所（道・ノード周辺）は明るい芝地、周囲を深い森の塊で包む見やすい構成
       sky.rect(0, 0, w, h).fill(0x22c55e);
-      // 奥側（画面上部）の少し濃い森グラデーション＆手前側の明るい芝地
-      sky.rect(0, 0, w, h * 0.42).fill({ color: 0x15803d, alpha: 0.42 });
-      sky.rect(0, h * 0.52, w, h * 0.48).fill({ color: 0x4ade80, alpha: 0.35 });
+      sky.rect(0, h * 0.45, w, h * 0.55).fill({ color: 0x4ade80, alpha: 0.42 });
 
-      // 左上（2-1）の明るい木漏れ日草原パッチ
-      sky.ellipse(260, 300, 230, 145).fill({ color: 0x86efac, alpha: 0.48 });
-      // 左下（2-2）の薄暗いイバラの谷パッチ
-      sky.ellipse(415, 495, 225, 115).fill({ color: 0x14532d, alpha: 0.34 });
-      // 中央〜右下（2-3）の巨木の根元広場パッチ
-      sky.ellipse(690, 480, 210, 110).fill({ color: 0x4ade80, alpha: 0.32 });
+      // 2-1〜2-3 の動けるルート沿い・ノード周辺を明るく開けた木漏れ日芝地にする
+      sky.ellipse(235, 305, 135, 88).fill({ color: 0x86efac, alpha: 0.62 });
+      sky.ellipse(385, 495, 165, 86).fill({ color: 0x86efac, alpha: 0.52 });
+      sky.ellipse(665, 485, 175, 88).fill({ color: 0x86efac, alpha: 0.56 });
+      sky.ellipse(525, 505, 165, 68).fill({ color: 0x4ade80, alpha: 0.48 });
 
-      // 森の中を斜めに流れる小さなせせらぎ（2-1〜2-2のあいだを横切る清流）
+      // 2-1〜2-2 のあいだを横切る小川
       sky
-        .moveTo(470, 95)
-        .quadraticCurveTo(420, 265, 240, 390)
-        .quadraticCurveTo(130, 465, 40, 560)
-        .stroke({ color: 0x0ea5e9, width: 34, alpha: 0.55 });
+        .moveTo(430, 120)
+        .quadraticCurveTo(380, 275, 240, 385)
+        .quadraticCurveTo(140, 460, 40, 550)
+        .stroke({ color: 0x0ea5e9, width: 28, alpha: 0.55 });
       sky
-        .moveTo(470, 95)
-        .quadraticCurveTo(420, 265, 240, 390)
-        .quadraticCurveTo(130, 465, 40, 560)
-        .stroke({ color: 0x7dd3fc, width: 14, alpha: 0.55 });
-
-      // 淡い斜めの木漏れ日シャフト
-      for (const rx of [160, 460, 760]) {
-        sky
-          .poly([rx, 0, rx + 95, 0, rx - 80, h, rx - 175, h])
-          .fill({ color: 0xfef9c3, alpha: 0.08 });
-      }
+        .moveTo(430, 120)
+        .quadraticCurveTo(380, 275, 240, 385)
+        .quadraticCurveTo(140, 460, 40, 550)
+        .stroke({ color: 0x7dd3fc, width: 11, alpha: 0.55 });
     } else if (isStarry) {
       sky.rect(0, 0, w, h).fill(0x1e1b4b);
       sky.rect(0, h * 0.35, w, h * 0.65).fill({ color: 0x4c1d95, alpha: 0.45 });
@@ -943,40 +933,70 @@ export class WorldMapScene extends Scene {
     const w = this.game.width;
     const h = this.game.height;
 
-    // 1. 外周をぐるっと囲む深い森の木立（上辺・左辺・右辺・下辺）
-    const borderCanopies: ReadonlyArray<readonly [number, number, number, number]> = [
-      // 上辺の森の壁（大樹の左側）
-      [60, 88, 72, 0x14532d],
-      [155, 82, 68, 0x166534],
-      [260, 76, 74, 0x14532d],
-      [370, 84, 66, 0x15803d],
-      [530, 96, 72, 0x14532d],
-      [635, 112, 68, 0x166534],
-      [725, 132, 62, 0x15803d],
-      // 左辺の森の壁
-      [42, 175, 68, 0x166534],
-      [34, 275, 74, 0x14532d],
-      [46, 380, 68, 0x15803d],
-      [38, 485, 74, 0x14532d],
-      [56, 585, 72, 0x166534],
-      // 右辺の森の壁
-      [w - 40, 145, 70, 0x14532d],
-      [w - 30, 255, 76, 0x166534],
-      [w - 36, 370, 72, 0x14532d],
-      [w - 42, 485, 76, 0x15803d],
-      [w - 58, 595, 74, 0x14532d],
-      // 下辺（UIパネル裏〜森の縁）
-      [180, h - 75, 70, 0x14532d],
-      [310, h - 68, 66, 0x166534],
-      [510, h - 64, 70, 0x14532d],
-      [760, h - 68, 68, 0x166534],
-      [1040, h - 72, 74, 0x14532d],
+    // 1. 外周から中央内側まで一体化した「深い森の樹冠ブロック」を描画
+    //    円ごとの境界線をなくし（影→外枠→ベース塗り→やわらかいハイライトの順に一括描画）、
+    //    ごちゃごちゃしないシンプルなシルエットで 2-1, 2-2, 2-3 を囲む
+    const forestMass: ReadonlyArray<readonly [number, number, number]> = [
+      // 上辺〜中央内側（2-1の上・2-1〜2-3のカーブ内側を広く覆う森の海）
+      [55, 86, 86],
+      [165, 80, 84],
+      [280, 78, 86],
+      [395, 86, 86],
+      [515, 94, 88],
+      [635, 108, 84],
+      [720, 145, 70],
+      // 中央内側へ張り出す森の塊（道の内側の空き地をすっきり埋める）
+      [385, 195, 78],
+      [495, 205, 86],
+      [605, 215, 84],
+      [690, 245, 72],
+      [415, 295, 72],
+      [525, 305, 80],
+      [630, 310, 74],
+      [475, 375, 62],
+      [575, 380, 62],
+      // 左辺の森の壁（2-1・2-2の左側をしっかり覆う）
+      [42, 185, 82],
+      [36, 295, 84],
+      [48, 405, 82],
+      [44, 515, 86],
+      [118, 470, 64],
+      [125, 565, 74],
+      // 右辺の森の壁（大樹の右側）
+      [w - 40, 145, 80],
+      [w - 30, 260, 86],
+      [w - 36, 375, 82],
+      [w - 42, 495, 86],
+      [w - 60, 600, 84],
+      // 下辺の森の縁（道の手前をシンプルに縁取る）
+      [220, h - 62, 76],
+      [350, h - 54, 72],
+      [485, h - 52, 74],
+      [620, h - 54, 74],
+      [760, h - 58, 76],
+      [910, h - 62, 78],
+      [1055, h - 64, 80],
     ];
-    for (const [cx, cy, r, color] of borderCanopies) {
-      g.circle(cx, cy, r).fill(color).stroke({ color: 0x052e16, width: 3 });
-      g.circle(cx - r * 0.22, cy - r * 0.24, r * 0.45).fill({
-        color: 0x22c55e,
-        alpha: 0.24,
+
+    // 1a. 森が明るい芝地へ落とすやわらかい影
+    for (const [cx, cy, r] of forestMass) {
+      g.circle(cx, cy + 10, r + 4).fill({ color: 0x052e16, alpha: 0.28 });
+    }
+    // 1b. 外周の一体シルエット輪郭
+    for (const [cx, cy, r] of forestMass) {
+      g.circle(cx, cy, r + 3.5).fill(0x052e16);
+    }
+    // 1c. 深い森のベース塗り（継ぎ目のない1枚の樹冠）
+    for (const [cx, cy, r] of forestMass) {
+      g.circle(cx, cy, r).fill(0x14532d);
+    }
+    // 1d. 上面のもこもこ感を出す控えめな段差ハイライト
+    for (let i = 0; i < forestMass.length; i++) {
+      const [cx, cy, r] = forestMass[i]!;
+      const hlColor = i % 2 === 0 ? 0x166534 : 0x15803d;
+      g.circle(cx - r * 0.14, cy - r * 0.16, r * 0.66).fill({
+        color: hlColor,
+        alpha: 0.72,
       });
     }
 
@@ -988,33 +1008,25 @@ export class WorldMapScene extends Scene {
       g.moveTo(bx, 374).lineTo(bx, 396).stroke({ color: 0x451a03, width: 1.8 });
     }
 
-    // 3. 左下（2-2付近）のイバラ茂み＆トゲツタ演出
+    // 3. 左下（2-2付近）のイバラ茂み（シンプルに2箇所のみ）
     const brambles: ReadonlyArray<readonly [number, number, number]> = [
-      [295, 520, 26],
-      [455, 535, 28],
-      [495, 430, 22],
-      [350, 425, 20],
+      [305, 525, 24],
+      [460, 535, 24],
     ];
     for (const [bx, by, br] of brambles) {
-      g.ellipse(bx, by, br, br * 0.62)
+      g.ellipse(bx, by, br, br * 0.6)
         .fill(0x14532d)
-        .stroke({ color: 0x052e16, width: 2.2 });
-      // トゲツタのギザギザ模様
-      g.poly([bx - 10, by - 4, bx - 6, by - 13, bx - 1, by - 4]).fill(0x84cc16);
-      g.poly([bx + 3, by - 2, bx + 8, by - 11, bx + 12, by - 2]).fill(0x84cc16);
+        .stroke({ color: 0x052e16, width: 2 });
+      g.poly([bx - 9, by - 3, bx - 5, by - 11, bx - 1, by - 3]).fill(0x84cc16);
+      g.poly([bx + 3, by - 2, bx + 7, by - 10, bx + 11, by - 2]).fill(0x84cc16);
     }
 
-    // 4. 森の内側に点在する中景の木々（2-1の並木道＆中央の林）
+    // 4. ランドマーク用のアクセント木を数本だけ配置
     const innerTrees: ReadonlyArray<readonly [number, number, number, number]> = [
-      [155, 265, 24, 0x22c55e],
-      [330, 235, 26, 0x16a34a],
-      [380, 285, 20, 0x22c55e],
-      [560, 290, 28, 0x15803d],
-      [615, 345, 23, 0x16a34a],
-      [525, 365, 21, 0x22c55e],
-      [710, 320, 25, 0x15803d],
-      [1095, 340, 26, 0x16a34a],
-      [1085, 475, 24, 0x15803d],
+      [155, 265, 24, 0x16a34a],
+      [325, 255, 25, 0x15803d],
+      [735, 395, 24, 0x16a34a],
+      [1095, 365, 26, 0x15803d],
     ];
     for (const [tx, ty, r, leafColor] of innerTrees) {
       this.drawCuteForestTree(g, tx, ty, r, leafColor);
@@ -1251,7 +1263,7 @@ export class WorldMapScene extends Scene {
     isForest = false,
   ): void {
     if (isForest) {
-      // 森マップの前景：大樹の樹冠脇に浮かぶ淡い木漏れ日ドットのみ
+      // 森マップの前景：視認性を妨げない淡い木漏れ日ドットのみ
       const glints: ReadonlyArray<readonly [number, number, number]> = [
         [240, 240, 5],
         [430, 445, 4],
