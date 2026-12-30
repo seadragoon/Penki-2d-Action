@@ -36,6 +36,123 @@ export interface KinematicMoveResult {
 /** 浮動小数点誤差による境界抜け防止用の微小許容値 */
 const ONE_WAY_SURFACE_EPSILON = 0.05;
 
+/** 動く床のキャリー解決に渡す動的足場スナップショット（移動更新後の状態） */
+export interface DynamicPlatformCarrier extends Rect {
+  prevX: number;
+  prevY: number;
+  deltaX: number;
+  deltaY: number;
+  /** 前フレーム上面との乗り判定許容誤差 (px, 省略時 3) */
+  rideTolerance?: number;
+}
+
+/** 動的足場からの追従移動（キャリー）解決結果 */
+export interface PlatformCarryResult {
+  dx: number;
+  dy: number;
+  /** 採用された動的足場のインデックス */
+  carrierIndex: number;
+}
+
+/**
+ * 接地中（ジャンプしていない）エンティティに対し、現在乗っている・または今フレームで接した
+ * すべての床（静的床＋動的足場）のうち「最も高い床（Y座標が最小）」を優先して追従移動量を算出する。
+ *
+ * - 上下移動床が他の床（すり抜け床・ソリッド床・別リフト）より低くなる（下降する）場合、
+ *   より高い床が残っていればそちらを優先し、下降床へ連れ去られないようにする。
+ * - 上下移動床が下から上昇して他の床を追い越す（高くなる）場合、
+ *   ジャンプ中でなければ上昇床の上面へ乗り移る。
+ */
+export function resolveHighestPlatformCarry(
+  entityBounds: Rect,
+  isGrounded: boolean,
+  dynamicPlatforms: readonly DynamicPlatformCarrier[],
+  staticSolids: readonly Rect[],
+  staticOneWayPlatforms: readonly Rect[] = [],
+): PlatformCarryResult | null {
+  if (!isGrounded || dynamicPlatforms.length === 0) {
+    return null;
+  }
+
+  const entityBottom = entityBounds.y + entityBounds.height;
+  const staticSurfaceTolerance = 0.5;
+
+  // 1. 現在エンティティが直接乗っている静的床の中で最も高い（Yが小さい）上面を探す
+  let bestStaticTopY = Number.POSITIVE_INFINITY;
+  const checkStaticList = (list: readonly Rect[]): void => {
+    for (const plat of list) {
+      const overlapsX =
+        entityBounds.x < plat.x + plat.width &&
+        entityBounds.x + entityBounds.width > plat.x;
+      if (!overlapsX) continue;
+      if (Math.abs(entityBottom - plat.y) <= staticSurfaceTolerance) {
+        if (plat.y < bestStaticTopY) {
+          bestStaticTopY = plat.y;
+        }
+      }
+    }
+  };
+  checkStaticList(staticSolids);
+  checkStaticList(staticOneWayPlatforms);
+
+  // 2. 乗っていた動的足場、または下から上昇して足元をすくい上げた動的足場の中で最も高いものを探す
+  let bestIndex = -1;
+  let bestY = Number.POSITIVE_INFINITY;
+  let bestDeltaY = Number.POSITIVE_INFINITY;
+
+  for (let i = 0; i < dynamicPlatforms.length; i++) {
+    const dp = dynamicPlatforms[i]!;
+    const rideTol = dp.rideTolerance ?? 3;
+
+    const wasRiding =
+      entityBounds.x + 2 < dp.prevX + dp.width &&
+      entityBounds.x + entityBounds.width - 2 > dp.prevX &&
+      Math.abs(entityBottom - dp.prevY) <= rideTol;
+
+    const scoopedFromBelow =
+      dp.deltaY < 0 &&
+      entityBounds.x < dp.x + dp.width &&
+      entityBounds.x + entityBounds.width > dp.x &&
+      entityBottom <= dp.prevY + staticSurfaceTolerance &&
+      dp.y <= entityBottom + ONE_WAY_SURFACE_EPSILON;
+
+    if (!wasRiding && !scoopedFromBelow) continue;
+
+    if (dp.y < bestY || (dp.y === bestY && dp.deltaY < bestDeltaY)) {
+      bestIndex = i;
+      bestY = dp.y;
+      bestDeltaY = dp.deltaY;
+    }
+  }
+
+  if (bestIndex === -1) {
+    return null;
+  }
+
+  const chosen = dynamicPlatforms[bestIndex]!;
+
+  // 3. 静的床の方が高い（または同じ高さで動的足場が下降している）場合は静的床に留まる
+  if (
+    bestStaticTopY < chosen.y - ONE_WAY_SURFACE_EPSILON ||
+    (Math.abs(bestStaticTopY - chosen.y) <= ONE_WAY_SURFACE_EPSILON &&
+      chosen.deltaY > 0)
+  ) {
+    return null;
+  }
+
+  const dx = chosen.deltaX;
+  const dy = chosen.y - entityBottom;
+  if (dx === 0 && dy === 0) {
+    return null;
+  }
+
+  return {
+    dx,
+    dy,
+    carrierIndex: bestIndex,
+  };
+}
+
 /** 2つの矩形が重なっているか判定する（境界接触のみの場合は false） */
 export function intersectsAABB(a: Rect, b: Rect): boolean {
   return (

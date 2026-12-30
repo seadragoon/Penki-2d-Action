@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { intersectsAABB, moveAndSlideAABB, type Rect } from '../AABB';
+import {
+  intersectsAABB,
+  moveAndSlideAABB,
+  resolveHighestPlatformCarry,
+  type DynamicPlatformCarrier,
+  type Rect,
+} from '../AABB';
 
 describe('intersectsAABB', () => {
   it('重なっている2つの矩形で true を返す', () => {
@@ -126,5 +132,149 @@ describe('moveAndSlideAABB（すり抜け床 One-way Platform）', () => {
 
     expect(res.grounded).toBe(true);
     expect(res.groundedOnOneWay).toBe(false);
+  });
+});
+
+describe('resolveHighestPlatformCarry（動く床と他の床の接触時の乗り移り）', () => {
+  const bridge: Rect = { x: 100, y: 300, width: 200, height: 16 };
+  const playerOnBridge: Rect = { x: 160, y: 300 - 64, width: 38, height: 64 };
+
+  it('すり抜け床の上に立っている時に上下移動床が下向きに通過しても連れ去られない', () => {
+    const descendingLift: DynamicPlatformCarrier = {
+      x: 140,
+      y: 302,
+      width: 120,
+      height: 18,
+      prevX: 140,
+      prevY: 300,
+      deltaX: 0,
+      deltaY: 2,
+    };
+
+    const carry = resolveHighestPlatformCarry(
+      playerOnBridge,
+      true,
+      [descendingLift],
+      [],
+      [bridge],
+    );
+    expect(carry).toBeNull();
+  });
+
+  it('すり抜け床の上に立っている時に上下移動床が下から上昇して高くなると、より高い動く床へ乗り移る', () => {
+    const ascendingLift: DynamicPlatformCarrier = {
+      x: 140,
+      y: 298,
+      width: 120,
+      height: 18,
+      prevX: 140,
+      prevY: 301,
+      deltaX: 0,
+      deltaY: -3,
+    };
+
+    const carry = resolveHighestPlatformCarry(
+      playerOnBridge,
+      true,
+      [ascendingLift],
+      [],
+      [bridge],
+    );
+    expect(carry).not.toBeNull();
+    expect(carry!.carrierIndex).toBe(0);
+    expect(carry!.dx).toBe(0);
+    expect(carry!.dy).toBe(-2); // 300 -> 298 にピタッと合わせる
+  });
+
+  it('ジャンプ中（非接地）は動く床と接しても乗り移らない', () => {
+    const ascendingLift: DynamicPlatformCarrier = {
+      x: 140,
+      y: 298,
+      width: 120,
+      height: 18,
+      prevX: 140,
+      prevY: 301,
+      deltaX: 0,
+      deltaY: -3,
+    };
+
+    const carry = resolveHighestPlatformCarry(
+      playerOnBridge,
+      false,
+      [ascendingLift],
+      [],
+      [bridge],
+    );
+    expect(carry).toBeNull();
+  });
+
+  it('下降中のリフトと上昇中のリフトが交差した場合、配列順によらずより高いリフトを優先する', () => {
+    const descendingLift: DynamicPlatformCarrier = {
+      x: 140,
+      y: 302,
+      width: 120,
+      height: 18,
+      prevX: 140,
+      prevY: 300,
+      deltaX: 0,
+      deltaY: 2,
+    };
+    const ascendingLift: DynamicPlatformCarrier = {
+      x: 140,
+      y: 298,
+      width: 120,
+      height: 18,
+      prevX: 140,
+      prevY: 300,
+      deltaX: 0,
+      deltaY: -2,
+    };
+
+    // 下降リフトが配列の先頭にあっても上昇リフト（高い方）が選ばれる
+    const carry = resolveHighestPlatformCarry(
+      playerOnBridge,
+      true,
+      [descendingLift, ascendingLift],
+      [],
+      [],
+    );
+    expect(carry).not.toBeNull();
+    expect(carry!.carrierIndex).toBe(1);
+    expect(carry!.dy).toBe(-2);
+  });
+
+  it('下降中の縦移動床と横移動床が同じ位置で交差した場合、より高い横移動床を優先する', () => {
+    const descendingLift: DynamicPlatformCarrier = {
+      x: 140,
+      y: 302,
+      width: 120,
+      height: 18,
+      prevX: 140,
+      prevY: 300,
+      deltaX: 0,
+      deltaY: 2,
+    };
+    const horizontalLift: DynamicPlatformCarrier = {
+      x: 142,
+      y: 300,
+      width: 120,
+      height: 18,
+      prevX: 140,
+      prevY: 300,
+      deltaX: 2,
+      deltaY: 0,
+    };
+
+    const carry = resolveHighestPlatformCarry(
+      playerOnBridge,
+      true,
+      [descendingLift, horizontalLift],
+      [],
+      [],
+    );
+    expect(carry).not.toBeNull();
+    expect(carry!.carrierIndex).toBe(1);
+    expect(carry!.dx).toBe(2);
+    expect(carry!.dy).toBe(0);
   });
 });

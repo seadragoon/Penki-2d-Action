@@ -905,13 +905,21 @@ export class Player {
 
   /**
    * 動く足場に乗っている際、足場のフレーム移動量 (dx, dy) に追従して座標を移動させる。
-   * 静的ソリッド壁にぶつかる場合は押し潰されないよう手前で停止する。
+   * 静的ソリッド壁にぶつかる場合は押し潰されないよう手前で停止し、
+   * 下降中に他のすり抜け床などより高い床へ接した場合はそちらへ乗り移る。
    */
-  public applyPlatformCarry(dx: number, dy: number, staticSolids: readonly Rect[]): void {
+  public applyPlatformCarry(
+    dx: number,
+    dy: number,
+    staticSolids: readonly Rect[],
+    oneWayPlatforms: readonly OneWayPlatformRect[] = [],
+  ): void {
     if (dx === 0 && dy === 0) return;
     if (this.oneWayDropTimer > 0) return;
 
-    const carried = moveAndSlideAABB(this.bounds, dx, dy, 1, staticSolids);
+    const carried = moveAndSlideAABB(this.bounds, dx, dy, 1, staticSolids, {
+      oneWayPlatforms,
+    });
     this.x = carried.x;
     this.y = carried.y;
     this.clampToWorldBounds();

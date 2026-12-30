@@ -4,6 +4,8 @@ import type { Game } from '../../engine/core/Game';
 import { Scene } from '../../engine/core/Scene';
 import {
   intersectsAABB,
+  resolveHighestPlatformCarry,
+  type DynamicPlatformCarrier,
   type OneWayPlatformRect,
   type Rect,
 } from '../../engine/physics/AABB';
@@ -1132,53 +1134,96 @@ export class GameScene extends Scene {
 
   /** 動く足場を更新し、乗っているエンティティを追従移動させた上で有効コライダー配列を再構築する */
   private updateMovingPlatformsAndCarry(dt: number): void {
-    if (this.movingPlatforms.length > 0) {
-      let playerCarried = false;
-
-      for (const mp of this.movingPlatforms) {
-        mp.fixedUpdate(dt);
-
-        if (
-          !playerCarried &&
-          mp.isEntityRiding(this.player.bounds, this.player.grounded)
-        ) {
-          this.player.applyPlatformCarry(
-            mp.deltaX,
-            mp.deltaY,
-            this.staticSolidPlatforms,
-          );
-          playerCarried = true;
-        }
-
-        for (const enemy of this.enemies) {
-          if (enemy.isAlive && mp.isEntityRiding(enemy.bounds, enemy.grounded)) {
-            enemy.applyPlatformCarry(mp.deltaX, mp.deltaY, this.staticSolidPlatforms);
-          }
-        }
-      }
+    // 1. まずすべての動的ギミックを今フレーム位置へ進める
+    for (const mp of this.movingPlatforms) {
+      mp.fixedUpdate(dt);
     }
 
-    // 落ちる氷の足場（プレイヤーが乗ったら震え→落下。落下中も一緒に運んでジャンプ可能にする）
     for (const fi of this.fallingIcePlatforms) {
       fi.triggerIfRiding(this.player.bounds, this.player.grounded);
       fi.fixedUpdate(dt);
-      if (
-        fi.deltaY !== 0 &&
-        fi.isEntityRiding(this.player.bounds, this.player.grounded)
-      ) {
-        this.player.applyPlatformCarry(0, fi.deltaY, this.staticSolidPlatforms);
-      }
     }
 
-    // 氷の壁（被弾揺れ・フラッシュ演出）
     for (const wall of this.iceWalls) {
       wall.fixedUpdate(dt);
     }
 
-    this.rebuildActivePlatformLists();
+    // 2. 更新後の全床コライダー配列を構築しつつ、動的キャリア一覧を揃える
+    const carriers: DynamicPlatformCarrier[] = [];
+    const carrierColliders: OneWayPlatformRect[] = [];
+    const carrierIsOneWay: boolean[] = [];
+    const staticSolidsForCarry: Rect[] =
+      this.iceWalls.length > 0
+        ? [...this.staticSolidPlatforms]
+        : this.staticSolidPlatforms;
+
+    this.rebuildActivePlatformLists(
+      carriers,
+      carrierColliders,
+      carrierIsOneWay,
+      staticSolidsForCarry,
+    );
+
+    if (carriers.length === 0) return;
+
+    // 3. プレイヤー・敵それぞれについて「接している中で最も高い床」を優先してキャリー適用
+    const applyCarryToEntity = (
+      bounds: Rect,
+      grounded: boolean,
+      applyFn: (
+        dx: number,
+        dy: number,
+        solids: readonly Rect[],
+        oneWays: readonly OneWayPlatformRect[],
+      ) => void,
+    ): void => {
+      const carry = resolveHighestPlatformCarry(
+        bounds,
+        grounded,
+        carriers,
+        staticSolidsForCarry,
+        this.staticOneWayPlatforms,
+      );
+      if (!carry) return;
+
+      const chosenCollider = carrierColliders[carry.carrierIndex];
+      const chosenOneWay = carrierIsOneWay[carry.carrierIndex];
+      const otherSolids = chosenOneWay
+        ? this.activeSolidPlatforms
+        : this.activeSolidPlatforms.filter((plat) => plat !== chosenCollider);
+      const otherOneWays = chosenOneWay
+        ? this.activeOneWayPlatforms.filter((plat) => plat !== chosenCollider)
+        : this.activeOneWayPlatforms;
+
+      applyFn(carry.dx, carry.dy, otherSolids, otherOneWays);
+    };
+
+    applyCarryToEntity(
+      this.player.bounds,
+      this.player.grounded,
+      (dx, dy, solids, oneWays) => {
+        this.player.applyPlatformCarry(dx, dy, solids, oneWays);
+      },
+    );
+
+    for (const enemy of this.enemies) {
+      if (!enemy.isAlive) continue;
+      applyCarryToEntity(
+        enemy.bounds,
+        enemy.grounded,
+        (dx, dy, solids, oneWays) => {
+          enemy.applyPlatformCarry(dx, dy, solids, oneWays);
+        },
+      );
+    }
   }
 
-  private rebuildActivePlatformLists(): void {
+  private rebuildActivePlatformLists(
+    carriers?: DynamicPlatformCarrier[],
+    carrierColliders?: OneWayPlatformRect[],
+    carrierIsOneWay?: boolean[],
+    staticSolidsForCarry?: Rect[],
+  ): void {
     const hasDynamic =
       this.movingPlatforms.length > 0 ||
       this.iceWalls.length > 0 ||
@@ -1193,10 +1238,26 @@ export class GameScene extends Scene {
     this.activeOneWayPlatforms = [...this.staticOneWayPlatforms];
 
     for (const mp of this.movingPlatforms) {
+      const col = mp.collider;
       if (mp.oneWay) {
-        this.activeOneWayPlatforms.push(mp.collider);
+        this.activeOneWayPlatforms.push(col);
       } else {
-        this.activeSolidPlatforms.push(mp.collider);
+        this.activeSolidPlatforms.push(col);
+      }
+      if (carriers && carrierColliders && carrierIsOneWay) {
+        carriers.push({
+          x: mp.x,
+          y: mp.y,
+          width: mp.width,
+          height: mp.height,
+          prevX: mp.prevX,
+          prevY: mp.prevY,
+          deltaX: mp.deltaX,
+          deltaY: mp.deltaY,
+          rideTolerance: 3,
+        });
+        carrierColliders.push(col);
+        carrierIsOneWay.push(mp.oneWay);
       }
     }
 
@@ -1204,6 +1265,9 @@ export class GameScene extends Scene {
       const col = wall.collider;
       if (col) {
         this.activeSolidPlatforms.push(col);
+        if (staticSolidsForCarry && staticSolidsForCarry !== this.staticSolidPlatforms) {
+          staticSolidsForCarry.push(col);
+        }
       }
     }
 
@@ -1214,6 +1278,21 @@ export class GameScene extends Scene {
           this.activeOneWayPlatforms.push(col);
         } else {
           this.activeSolidPlatforms.push(col);
+        }
+        if (carriers && carrierColliders && carrierIsOneWay) {
+          carriers.push({
+            x: fi.x,
+            y: fi.y,
+            width: fi.width,
+            height: fi.height,
+            prevX: fi.x,
+            prevY: fi.prevY,
+            deltaX: 0,
+            deltaY: fi.deltaY,
+            rideTolerance: 4,
+          });
+          carrierColliders.push(col);
+          carrierIsOneWay.push(fi.oneWay);
         }
       }
     }

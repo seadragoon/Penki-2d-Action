@@ -398,9 +398,16 @@ export abstract class Enemy {
   ): void;
 
   /** 動く足場の上に乗っている際、足場のフレーム移動量 (dx, dy) に追従させる */
-  public applyPlatformCarry(dx: number, dy: number, staticSolids: readonly Rect[]): void {
+  public applyPlatformCarry(
+    dx: number,
+    dy: number,
+    staticSolids: readonly Rect[],
+    oneWayPlatforms: readonly OneWayPlatformRect[] = [],
+  ): void {
     if (!this.isAlive || (dx === 0 && dy === 0)) return;
-    const carried = moveAndSlideAABB(this.bounds, dx, dy, 1, staticSolids);
+    const carried = moveAndSlideAABB(this.bounds, dx, dy, 1, staticSolids, {
+      oneWayPlatforms,
+    });
     this.x = carried.x;
     this.y = carried.y;
     this.syncContainerPosition();

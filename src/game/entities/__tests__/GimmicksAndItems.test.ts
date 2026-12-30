@@ -1,6 +1,11 @@
 import { Container } from 'pixi.js';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { InputManager } from '../../../engine/input/InputManager';
+import {
+  resolveHighestPlatformCarry,
+  type DynamicPlatformCarrier,
+  type Rect,
+} from '../../../engine/physics/AABB';
 import { resolveCombatHits } from '../../../engine/physics/Combat';
 import { DEFAULT_KEY_BINDINGS, GIMMICK_CONFIG, PLAYER_CONFIG } from '../../config/constants';
 import { Checkpoint, MovingPlatform, SpikeHazard, TreasureChest } from '../Gimmicks';
@@ -149,6 +154,73 @@ describe('ステージギミック（SpikeHazard / MovingPlatform / Checkpoint�
     lift.reset();
     expect(lift.x).toBeCloseTo(200, 3);
     expect(lift.y).toBeCloseTo(400, 3);
+  });
+
+  it('MovingPlatform(上下移動床)とすり抜け床が重なる時、ジャンプしていなければより高い方へ乗り移り下降床に連れ去られない', () => {
+    const { player, input: inp } = createTestPlayer();
+    const bridge: Rect = { x: 160, y: 360, width: 200, height: 16 };
+    // y=400 から y=320 まで上下往復するリフト（y=360 のすり抜け床と中点で交差する）
+    const verticalLift = new MovingPlatform({
+      x: 200,
+      y: 400,
+      width: 120,
+      height: 18,
+      moveX: 0,
+      moveY: -80,
+      period: 2.0,
+      oneWay: true,
+    });
+
+    const stepFrame = (): void => {
+      verticalLift.fixedUpdate(DT);
+      const carrier: DynamicPlatformCarrier = {
+        x: verticalLift.x,
+        y: verticalLift.y,
+        width: verticalLift.width,
+        height: verticalLift.height,
+        prevX: verticalLift.prevX,
+        prevY: verticalLift.prevY,
+        deltaX: verticalLift.deltaX,
+        deltaY: verticalLift.deltaY,
+        rideTolerance: 3,
+      };
+      const carry = resolveHighestPlatformCarry(
+        player.bounds,
+        player.grounded,
+        [carrier],
+        [],
+        [bridge],
+      );
+      if (carry) {
+        player.applyPlatformCarry(carry.dx, carry.dy, [], [bridge]);
+      }
+      player.fixedUpdate(DT, inp, [], [bridge, verticalLift.collider]);
+      inp.endFrame();
+    };
+
+    // 1. まずすり抜け床 (y=360) の上にプレイヤーを立たせる
+    player.spawnAt(230, bridge.y - player.height);
+    player.fixedUpdate(DT, inp, [], [bridge, verticalLift.collider]);
+    inp.endFrame();
+    expect(player.grounded).toBe(true);
+    expect(player.y + player.height).toBeCloseTo(360, 2);
+
+    // 2. 半周期 (1.0秒 = 60フレーム) 進めるとリフトが 400 -> 320 へ上昇して y=360 を追い越す
+    // ジャンプしていないので、より高いリフトへ乗り移って y=320 付近まで一緒に上昇する
+    for (let i = 0; i < 60; i++) {
+      stepFrame();
+    }
+    expect(player.grounded).toBe(true);
+    expect(player.y + player.height).toBeCloseTo(320, 2);
+
+    // 3. さらに半周期 (1.0秒 = 60フレーム) 進めるとリフトは 320 -> 400 へ下降して y=360 を下向きに通過する
+    // より高いすり抜け床 (y=360) に乗り移って留まり、リフト (y=400) に下に連れ去られないこと
+    for (let i = 0; i < 60; i++) {
+      stepFrame();
+    }
+    expect(player.grounded).toBe(true);
+    expect(verticalLift.y).toBeCloseTo(400, 2);
+    expect(player.y + player.height).toBeCloseTo(360, 2);
   });
 
   it('Checkpoint: 点灯状態の切り替えとプレイヤー足元基準のリスポーン座標算出が正しく動作する', () => {
