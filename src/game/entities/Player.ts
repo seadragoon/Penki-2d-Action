@@ -854,30 +854,16 @@ export class Player {
 
   /**
    * 敵やギミックからダメージを受け、ノックバックと無敵時間を発生させる。
-   * 剣を装備していた場合は手から外れ、ノックバックと逆方向（前方または後方）へ弾き飛ばすイベントを記録する。
+   * 装備中の剣は被弾しても落とさず維持される（永続装備仕様）。
    */
   public takeDamage(amount: number, knockbackDir: -1 | 1): boolean {
     if (amount <= 0 || this.isInvincible || this.hp <= 0) {
       return false;
     }
 
-    const hadSword = this.swordEquipped;
     this.hp = Math.max(0, this.hp - amount);
     this.invincibleTimer = PLAYER_CONFIG.invincibleDuration;
     this.hurtStunTimer = PLAYER_CONFIG.hurtStunDuration;
-
-    if (hadSword) {
-      this.swordEquipped = false;
-      const dropW = GIMMICK_CONFIG.droppedSword.width;
-      const dropH = GIMMICK_CONFIG.droppedSword.height;
-      // プレイヤーが吹き飛ぶ方向と逆側（前方被弾なら前方、後方被弾なら後方）へ剣がぴょーんと飛ぶ
-      const launchDir: -1 | 1 = knockbackDir === 1 ? -1 : 1;
-      this.pendingSwordDrop = {
-        x: this.centerX - dropW * 0.5,
-        y: this.y + Math.max(0, (this.height - dropH) * 0.35),
-        launchDir,
-      };
-    }
 
     this.cancelAttack();
     this.resetSwordCharge();

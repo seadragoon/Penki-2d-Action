@@ -69,6 +69,7 @@ describe('ワールドマップ構成と進行解放ロジック', () => {
     expect(hasClearedWorld1(finalRes.nextData.clearedStageIds)).toBe(true);
     expect(finalRes.nextData.currentWorldId).toBe('world-2');
     expect(finalRes.nextData.currentStageNodeId).toBe('2-1');
+    expect(finalRes.nextData.swordEquipped).toBe(true);
   });
 
   it('開発ビルド設定時はデバッグワールド（WORLD 0）と退避ステージが有効になり、本番ビルド設定時は非表示になる', () => {

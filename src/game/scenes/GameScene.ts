@@ -1999,6 +1999,14 @@ export class GameScene extends Scene {
     });
   }
 
+  /** マップ2以降のステージでは剣をデフォルト永続装備にする */
+  private isSwordDefaultStage(): boolean {
+    if (this.isDebugWorldMode) return false;
+    const match = /^(\d+)-/.exec(this.currentStage?.id ?? '');
+    if (match && Number(match[1]) >= 2) return true;
+    return this.worldId !== null && this.worldId !== 'world-1';
+  }
+
   private respawnPlayer(resetEquipment = true): void {
     this.hitstopTimer = 0;
     this.particles.clear();
@@ -2016,6 +2024,9 @@ export class GameScene extends Scene {
       true,
       resetEquipment,
     );
+    if (this.isSwordDefaultStage()) {
+      this.player.equipSword();
+    }
     for (const mp of this.movingPlatforms) {
       mp.reset();
     }
@@ -2309,7 +2320,7 @@ export class GameScene extends Scene {
     this.player.setSpecialSlotUnlocked('special2', data.unlockedSpecialSlots.includes('special2'));
     this.player.setSpecialSlotUnlocked('special3', data.unlockedSpecialSlots.includes('special3'));
     this.player.mp = Math.max(0, Math.min(this.player.maxMp, data.mp));
-    if (data.swordEquipped) {
+    if (data.swordEquipped || this.isSwordDefaultStage()) {
       this.player.equipSword();
     } else {
       this.player.unequipSword();

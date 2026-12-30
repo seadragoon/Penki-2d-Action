@@ -286,9 +286,12 @@ export function applyStageClearToSaveData(
         nextData.unlockedWorldIds.push(nextWorld.id);
         unlockedNextWorldId = nextWorld.id;
       }
-      // 1-5クリア時は次のマップへ自動でフォーカスを移す
+      // 1-5クリア時は次のマップへ自動でフォーカスを移し、マップ2以降の剣を永続装備にする
       nextData.currentWorldId = nextWorld.id;
       nextData.currentStageNodeId = nextWorld.nodes[0]!.id;
+      if (nextWorld.worldNumber >= 2) {
+        nextData.swordEquipped = true;
+      }
     } else {
       nextData.currentWorldId = world.id;
       nextData.currentStageNodeId = node.id;

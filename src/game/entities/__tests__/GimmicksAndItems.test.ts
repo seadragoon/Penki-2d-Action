@@ -409,19 +409,21 @@ describe('ステージギミック（SpikeHazard / MovingPlatform / Checkpoint�
     player.fixedUpdate(DT, inp, [floor]);
     inp.endFrame();
 
-    // 3. 被弾すると剣が外れ、ノックバックと逆方向にぴょーんと飛び出すイベントが発生する
+    // 3. 被弾しても剣は手から外れず、ドロップイベントも発生しない（永続装備仕様）
     expect(player.takeDamage(1, -1)).toBe(true);
-    expect(player.hasSword).toBe(false);
-    const dropEvent = player.consumePendingSwordDrop();
-    expect(dropEvent).not.toBeNull();
-    expect(dropEvent!.launchDir).toBe(1);
+    expect(player.hasSword).toBe(true);
+    expect(player.consumePendingSwordDrop()).toBeNull();
 
-    const dropped1 = new DroppedSword(dropEvent!);
-    // 飛び出し直後（猶予時間中）はまだ回収されない
+    // 4. DroppedSword 単体の再装備・時間経過消滅ロジック（互換維持）
+    player.unequipSword();
+    const dropped1 = new DroppedSword({
+      x: 420,
+      y: 440,
+      launchDir: 1,
+    });
     expect(dropped1.canBePickedUp).toBe(false);
     expect(dropped1.tryReequipBy(player)).toBe(false);
 
-    // 0.4秒（猶予経過後・3秒以内）進めてプレイヤーが重なると、無敵時間中でも再装備できる
     for (let f = 0; f < 25; f++) {
       dropped1.fixedUpdate(DT, [floor], [], 1200);
     }
